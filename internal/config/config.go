@@ -1,0 +1,43 @@
+package config
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"strconv"
+)
+
+type Config struct {
+	Address       string
+	DataBaseDSN   string
+	SecretKey     string
+	EnableHTTPS   bool
+	AdminPassword string
+}
+
+func Parse() *Config {
+	cfg := &Config{}
+	flag.StringVar(&cfg.Address, "a", "localhost:8080", "address and port for redirect url")
+	ps := fmt.Sprintf("postgres://%s:%s@localhost:5432/musicianBackSite?sslmode=disable", "musician", "musician")
+	flag.StringVar(&cfg.DataBaseDSN, "d", ps, "dsn string for database setting")
+	flag.StringVar(&cfg.SecretKey, "k", "74c641ad72fa22c9", "Secret Key for JWT")
+	flag.BoolVar(&cfg.EnableHTTPS, "s", false, "enable HTTPS")
+	flag.StringVar(&cfg.AdminPassword, "p", "16d8bc1451a0ecf1726ffa89c0166e1b", "password for service admin methods")
+	flag.Parse()
+
+	if envRunAddr := os.Getenv("RUN_ADDRESS"); envRunAddr != "" {
+		cfg.Address = envRunAddr
+	}
+
+	if envRunAddr := os.Getenv("DATABASE_URI"); envRunAddr != "" {
+		cfg.DataBaseDSN = envRunAddr
+	}
+
+	if v := os.Getenv("ENABLE_HTTPS"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.EnableHTTPS = b
+		}
+	}
+
+	return cfg
+}
