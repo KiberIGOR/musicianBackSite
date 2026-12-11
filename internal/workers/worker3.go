@@ -26,6 +26,7 @@ func RunWorker3(ctx context.Context, systemService SystemService, s3 ObjectStora
 	}
 }
 
+// Данный воркер проводит очитку s3 от не используемых audio файлов
 func process3(ctx context.Context, systemService SystemService, s3 ObjectStorage) {
 	tickCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
