@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/KiberIGOR/musicianBackSite/internal/model"
 	"github.com/jackc/pgx/v5"
@@ -11,6 +12,8 @@ import (
 )
 
 const foreignKeyViolation = "23503"
+
+var ErrAudioURLMismatch = errors.New("song url does not contain audio key")
 
 type SongsRepo struct {
 	pool *pgxpool.Pool
@@ -69,7 +72,40 @@ func (r *SongsRepo) GetSongs(ctx context.Context, musicianID int) ([]model.SongR
 }
 
 func (r *SongsRepo) CreateSong(ctx context.Context, musicianID int, song model.SongRequest) (model.SongResponse, error) {
-	created, err := scanSong(r.pool.QueryRow(ctx,
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return model.SongResponse{}, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	if song.AudioID > 0 {
+		var status string
+		var key *string
+		err = tx.QueryRow(ctx,
+			`SELECT status, s3_key
+			 FROM audio_files
+			 WHERE id = $1 AND musician_id = $2 AND song_id IS NULL
+			 FOR UPDATE`,
+			song.AudioID,
+			musicianID,
+		).Scan(&status, &key)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return model.SongResponse{}, ErrAudioNotFound
+			}
+			return model.SongResponse{}, err
+		}
+		if status != "Ready" || key == nil || *key == "" {
+			return model.SongResponse{}, ErrAudioNotReady
+		}
+		if !strings.Contains(song.SongUrl, *key) {
+			return model.SongResponse{}, ErrAudioURLMismatch
+		}
+	}
+
+	created, err := scanSong(tx.QueryRow(ctx,
 		`INSERT INTO songs (
 			feat, song_name, released_at, avatar_url, song_url, clip_url,
 			song_text, bandlink_url, is_published, musician_id
@@ -95,11 +131,63 @@ func (r *SongsRepo) CreateSong(ctx context.Context, musicianID int, song model.S
 		}
 		return model.SongResponse{}, err
 	}
+	if song.AudioID > 0 {
+		tag, err := tx.Exec(ctx,
+			`UPDATE audio_files
+			 SET song_id = $1
+			 WHERE id = $2 AND musician_id = $3 AND song_id IS NULL AND status = 'Ready'`,
+			created.ID,
+			song.AudioID,
+			musicianID,
+		)
+		if err != nil {
+			return model.SongResponse{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			return model.SongResponse{}, ErrAudioNotFound
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return model.SongResponse{}, err
+	}
 	return created, nil
 }
 
 func (r *SongsRepo) PatchSong(ctx context.Context, musicianID int, songID int, song model.SongRequest) (model.SongResponse, error) {
-	updated, err := scanSong(r.pool.QueryRow(ctx,
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return model.SongResponse{}, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+	if song.AudioID > 0 {
+		var status string
+		var key *string
+		err = tx.QueryRow(ctx,
+			`SELECT status, s3_key
+			 FROM audio_files
+			 WHERE id = $1 AND musician_id = $2
+			   AND (song_id IS NULL OR song_id = $3)
+			 FOR UPDATE`,
+			song.AudioID,
+			musicianID,
+			songID,
+		).Scan(&status, &key)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return model.SongResponse{}, ErrAudioNotFound
+			}
+			return model.SongResponse{}, err
+		}
+		if status != "Ready" || key == nil || *key == "" {
+			return model.SongResponse{}, ErrAudioNotReady
+		}
+		if !strings.Contains(song.SongUrl, *key) {
+			return model.SongResponse{}, ErrAudioURLMismatch
+		}
+	}
+	updated, err := scanSong(tx.QueryRow(ctx,
 		`UPDATE songs
 		 SET feat = NULLIF($3, ''),
 		     song_name = $4,
@@ -128,6 +216,36 @@ func (r *SongsRepo) PatchSong(ctx context.Context, musicianID int, songID int, s
 		if errors.Is(err, pgx.ErrNoRows) {
 			return model.SongResponse{}, ErrNotFound
 		}
+		return model.SongResponse{}, err
+	}
+	if song.AudioID > 0 {
+		if _, err = tx.Exec(ctx,
+			`UPDATE audio_files
+			 SET song_id = NULL
+			 WHERE song_id = $1 AND musician_id = $2 AND id <> $3`,
+			updated.ID,
+			musicianID,
+			song.AudioID,
+		); err != nil {
+			return model.SongResponse{}, err
+		}
+		tag, err := tx.Exec(ctx,
+			`UPDATE audio_files
+			 SET song_id = $1
+			 WHERE id = $2 AND musician_id = $3 AND status = 'Ready'
+			   AND (song_id IS NULL OR song_id = $1)`,
+			updated.ID,
+			song.AudioID,
+			musicianID,
+		)
+		if err != nil {
+			return model.SongResponse{}, err
+		}
+		if tag.RowsAffected() == 0 {
+			return model.SongResponse{}, ErrAudioNotFound
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return model.SongResponse{}, err
 	}
 	return updated, nil

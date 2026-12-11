@@ -33,6 +33,15 @@ func (c *compressWriter) Write(p []byte) (int, error) {
 	return c.w.Write(p) // без сжатия, например text/plain
 }
 
+func (c *compressWriter) Flush() {
+	if c.shouldCompress {
+		_ = c.zw.Flush()
+	}
+	if flusher, ok := c.w.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
 func (c *compressWriter) WriteHeader(statusCode int) {
 	contentType := c.w.Header().Get("Content-Type")
 	c.shouldCompress = strings.Contains(contentType, "application/json") ||

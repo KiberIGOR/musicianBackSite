@@ -50,6 +50,7 @@ func NewMonthlyTicker(ctx context.Context) <-chan time.Time {
 	return ch
 }
 
+// Данный воркер ежемесячно уменьшает баланс музыканта на сумму monthly_fee
 func RunWorker1(ctx context.Context, musicianService MusicianService, ticker <-chan time.Time) {
 	for {
 		select {
@@ -59,12 +60,12 @@ func RunWorker1(ctx context.Context, musicianService MusicianService, ticker <-c
 			if !ok {
 				return
 			}
-			process(ctx, musicianService)
+			process1(ctx, musicianService)
 		}
 	}
 }
 
-func process(ctx context.Context, musicianService MusicianService) {
+func process1(ctx context.Context, musicianService MusicianService) {
 	tickCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	musicians, err := musicianService.GetMusicians(tickCtx)

@@ -50,6 +50,12 @@ func (r *loggingResponseWriter) WriteHeader(code int) {
 	r.ResponseData.status = code
 }
 
+func (r *loggingResponseWriter) Flush() {
+	if flusher, ok := r.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
 // RequestLogger — middleware-логер для входящих HTTP-запросов.
 func RequestLogger(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

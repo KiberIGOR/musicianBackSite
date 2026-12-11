@@ -174,7 +174,11 @@ func writeSongError(res http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrInvalidSong):
 		respondBadRequest(res, err)
-	case errors.Is(err, service.ErrSongNotFound), errors.Is(err, service.ErrMusicianNotFound):
+	case errors.Is(err, service.ErrAudioNotReady):
+		http.Error(res, "audio is not ready", http.StatusConflict)
+	case errors.Is(err, service.ErrAudioNotFound),
+		errors.Is(err, service.ErrSongNotFound),
+		errors.Is(err, service.ErrMusicianNotFound):
 		http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)
 	default:
 		respondInternalError(res, err)

@@ -13,6 +13,7 @@ import (
 
 	"log"
 
+	"github.com/KiberIGOR/musicianBackSite/internal/audionotify"
 	"github.com/KiberIGOR/musicianBackSite/internal/auth"
 	"github.com/KiberIGOR/musicianBackSite/internal/compress"
 	"github.com/KiberIGOR/musicianBackSite/internal/config"
@@ -20,6 +21,7 @@ import (
 	"github.com/KiberIGOR/musicianBackSite/internal/logger"
 	"github.com/KiberIGOR/musicianBackSite/internal/repository"
 	"github.com/KiberIGOR/musicianBackSite/internal/service"
+	"github.com/KiberIGOR/musicianBackSite/internal/storage"
 	"github.com/KiberIGOR/musicianBackSite/internal/workers"
 	"github.com/KiberIGOR/musicianBackSite/migrations"
 	"github.com/go-chi/chi/v5"
@@ -104,9 +106,21 @@ func main() {
 	notificationsRepo := repository.NewNotificationsRepo(pool)
 	notificationsService := service.NewNotificationsService(notificationsRepo)
 	nh := handler.NewNotificationsHandler(notificationsService)
-
-	systemService := service.NewSystemService()
-	sysh := handler.NewSystemHandler(systemService)
+	s3storage, err := storage.NewS3(
+		initCtx,
+		cfg.S3Endpoint,
+		cfg.S3Region,
+		cfg.S3Bucket,
+		cfg.S3AccessKey,
+		cfg.S3SecretKey,
+	)
+	if err != nil {
+		log.Fatal("s3: ", err)
+	}
+	systemRepo := repository.NewSystemRepo(pool)
+	systemService := service.NewSystemService(systemRepo)
+	audioEvents := audionotify.New()
+	sysh := handler.NewSystemHandler(systemService, s3storage, audioEvents)
 
 	r := chi.NewRouter()
 	r.Use(logger.RequestLogger)
@@ -134,6 +148,10 @@ func main() {
 
 		r.Get("/api/v1/musician/{slug}/balance", mh.GetMusicianBalance)
 		r.Get("/api/v1/musician/{slug}/notifications", nh.GetNotifications)
+
+		r.Post("/api/v1/musician/{slug}/uploadaudio", sysh.UploadAudio)
+		r.Get("/api/v1/musician/{slug}/audio/{id}/events", sysh.AudioStatusSSEEvents)
+		r.Post("/api/v1/musician/{slug}/uploadimage", sysh.UploadImage)
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(auth.AuthAdminMiddleware)
@@ -156,10 +174,19 @@ func main() {
 	})
 
 	//workers
-	worker1Ctx, cancelWorker1Ctx := context.WithCancel(context.Background())
-	defer cancelWorker1Ctx()
-	ticker := workers.NewMonthlyTicker(worker1Ctx)
-	go workers.RunWorker1(worker1Ctx, musicianService, ticker)
+	workerCtx, cancelWorkerCtx := context.WithCancel(context.Background())
+	defer cancelWorkerCtx()
+
+	ticker := workers.NewMonthlyTicker(workerCtx) //1 месяц
+	go workers.RunWorker1(workerCtx, musicianService, ticker)
+
+	ticker2 := time.NewTicker(5 * time.Second)
+	defer ticker2.Stop()
+	go workers.RunWorker2(workerCtx, systemService, s3storage, audioEvents, ticker2)
+
+	ticker3 := time.NewTicker(time.Hour)
+	defer ticker3.Stop()
+	go workers.RunWorker3(workerCtx, systemService, s3storage, ticker3)
 
 	// go func() {
 	// 	log.Println("pprof listening on :6060")
@@ -191,7 +218,7 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cancelWorker1Ctx()
+	cancelWorkerCtx()
 	if err = srv.Shutdown(shutdownCtx); err != nil {
 		logger.Log.Error("server shutdown", zap.Error(err))
 	}

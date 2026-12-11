@@ -1,0 +1,290 @@
+package workers
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/KiberIGOR/musicianBackSite/internal/logger"
+	"github.com/KiberIGOR/musicianBackSite/internal/model"
+	"github.com/KiberIGOR/musicianBackSite/internal/service"
+	"go.uber.org/zap"
+	"golang.org/x/sync/semaphore"
+)
+
+type SystemService interface {
+	GetPandingAudios(ctx context.Context) ([]model.PandingAudioResponce, error)
+	ChangeAudioProcessing(ctx context.Context, audioId int) (time.Time, error)
+	ChangeAudioReady(ctx context.Context, audioId int, url string, lockedAt time.Time) error
+	ChangeAudioFailed(ctx context.Context, audioId int, audioErr string, lockedAt time.Time) error
+	ChangeAudioDelete(ctx context.Context, audioId int) error
+	RestoreAudioReady(ctx context.Context, audioId int) error
+	GetAudiosToDelete(ctx context.Context) ([]model.AudioDeleteResponce, error)
+	GetOriginalsToDelete(ctx context.Context) ([]model.AudioDeleteResponce, error)
+	ClearOriginalAudio(ctx context.Context, audioID int, originalS3Key string) error
+}
+
+type ObjectStorage interface {
+	Upload(ctx context.Context, key, contentType string, body io.Reader, size int64) error
+	Delete(ctx context.Context, key string) error
+	Get(ctx context.Context, key string) (io.ReadCloser, error)
+}
+
+type AudioEvents interface {
+	Publish(audioID int)
+}
+
+// Данный воркер обрабаотывает загруженные музыкальные композиции.
+// Для его работы неоходим установленный ffmpeg
+func RunWorker2(ctx context.Context, systemService SystemService, s3 ObjectStorage, events AudioEvents, ticker *time.Ticker) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-ticker.C:
+			if !ok {
+				return
+			}
+			process2(ctx, systemService, s3, events)
+		}
+	}
+}
+
+func process2(ctx context.Context, systemService SystemService, s3 ObjectStorage, events AudioEvents) {
+	listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	audios, err := systemService.GetPandingAudios(listCtx)
+	if err != nil {
+		logger.Log.Error("worker2 failed to take audios", zap.Error(err))
+		return
+	}
+	sem := semaphore.NewWeighted(2)
+	var wg sync.WaitGroup
+	for _, audio := range audios {
+		wg.Add(1)
+		go func(audioR model.PandingAudioResponce) {
+			defer wg.Done()
+			if err := sem.Acquire(ctx, 1); err != nil {
+				return // контекст воркера отменён
+			}
+			defer sem.Release(1)
+
+			fileCtx, cancelFile := context.WithTimeout(ctx, 8*time.Minute)
+			defer cancelFile()
+
+			lockedAt, err := systemService.ChangeAudioProcessing(fileCtx, audioR.ID)
+			if err != nil {
+				logger.Log.Error("worker2 failed to claim audio", zap.Int("audioID", audioR.ID), zap.Error(err))
+				return
+			}
+			publishAudioEvent(events, audioR.ID)
+			processClaimedAudio(fileCtx, ctx, systemService, s3, events, audioR, lockedAt)
+		}(audio)
+	}
+	wg.Wait()
+}
+
+func processClaimedAudio(fileCtx, workerCtx context.Context, systemService SystemService, s3 ObjectStorage, events AudioEvents, audio model.PandingAudioResponce, lockedAt time.Time) {
+	fail := func(cause error, userMsg string) {
+		markAudioFailed(workerCtx, systemService, s3, events, audio.ID, lockedAt, audio.OriginalS3Key, userMsg, cause)
+	}
+
+	reader, err := s3.Get(fileCtx, audio.OriginalS3Key)
+	if err != nil {
+		fail(err, audioFailedMessage(err))
+		return
+	}
+	defer reader.Close()
+
+	input, err := os.CreateTemp("", "audio-input-*")
+	if err != nil {
+		fail(err, audioFailedMessage(err))
+		return
+	}
+	defer os.Remove(input.Name())
+	defer input.Close()
+
+	if _, err := io.Copy(input, reader); err != nil {
+		fail(err, audioFailedMessage(err))
+		return
+	}
+	input.Close()
+	reader.Close()
+
+	probe := exec.CommandContext(fileCtx,
+		"ffprobe",
+		"-v", "error",
+		"-select_streams", "a:0",
+		"-show_entries", "stream=codec_name",
+		"-of", "default=noprint_wrappers=1:nokey=1",
+		input.Name(),
+	)
+	codecOutput, err := probe.Output()
+	if err != nil {
+		fail(err, audioFailedMessage(err))
+		return
+	}
+	codec := strings.TrimSpace(string(codecOutput))
+
+	output, err := os.CreateTemp("", "audio-output-*.mp3")
+	if err != nil {
+		fail(err, audioFailedMessage(err))
+		return
+	}
+	defer os.Remove(output.Name())
+	output.Close()
+
+	args, err := ffmpegArgs(input.Name(), output.Name(), codec, audio.SongLimiting)
+	if err != nil {
+		fail(err, "unsupported audio type")
+		return
+	}
+
+	cmd := exec.CommandContext(fileCtx, "ffmpeg", args...)
+	if err := cmd.Run(); err != nil {
+		fail(err, audioFailedMessage(err))
+		return
+	}
+
+	result, err := os.Open(output.Name())
+	if err != nil {
+		fail(err, audioFailedMessage(err))
+		return
+	}
+	defer result.Close()
+	info, err := result.Stat()
+	if err != nil {
+		fail(err, audioFailedMessage(err))
+		return
+	}
+	fileName, err := makeFileName()
+	if err != nil {
+		fail(err, audioFailedMessage(err))
+		return
+	}
+	key := fmt.Sprintf("audio/ready/%d/%s.mp3", audio.MusicianID, fileName)
+	if err := s3.Upload(fileCtx, key, "audio/mpeg", result, info.Size()); err != nil {
+		fail(err, audioFailedMessage(err))
+		return
+	}
+	if err := systemService.ChangeAudioReady(fileCtx, audio.ID, key, lockedAt); err != nil {
+		logger.Log.Error("worker2 failed to mark audio ready",
+			zap.Int("audioID", audio.ID),
+			zap.String("key", key),
+			zap.Error(err),
+		)
+		if delErr := deleteObject(workerCtx, s3, key); delErr != nil {
+			logger.Log.Error("worker2 failed to delete ready audio",
+				zap.Int("audioID", audio.ID),
+				zap.String("key", key),
+				zap.Error(delErr),
+			)
+		}
+		if errors.Is(err, service.ErrAudioLockLost) {
+			return
+		}
+		fail(err, audioFailedMessage(err))
+		return
+	}
+	publishAudioEvent(events, audio.ID)
+	deleteOriginalAudio(workerCtx, systemService, s3, audio.ID, audio.OriginalS3Key)
+}
+
+func ffmpegArgs(inputPath, outputPath, codec string, songLimiting int) ([]string, error) {
+	args := []string{"-i", inputPath}
+	if songLimiting > 0 {
+		args = append(args, "-t", strconv.Itoa(songLimiting))
+	}
+	args = append(args, "-map", "0:a:0", "-vn")
+	switch codec {
+	case "mp3":
+		args = append(args, "-c:a", "copy")
+	case "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_u8", "pcm_f32le", "pcm_f64le":
+		args = append(args, "-c:a", "libmp3lame", "-b:a", "192k")
+	default:
+		return nil, fmt.Errorf("unsupported codec %s", codec)
+	}
+	args = append(args, "-y", outputPath)
+	return args, nil
+}
+
+func markAudioFailed(ctx context.Context, systemService SystemService, s3 ObjectStorage, events AudioEvents, audioID int, lockedAt time.Time, originalKey, userMsg string, cause error) {
+	logger.Log.Error("worker2 audio processing failed",
+		zap.Int("audioID", audioID),
+		zap.String("error", userMsg),
+		zap.Error(cause),
+	)
+	markCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := systemService.ChangeAudioFailed(markCtx, audioID, userMsg, lockedAt); err != nil {
+		logger.Log.Error("worker2 failed to mark audio as failed",
+			zap.Int("audioID", audioID),
+			zap.Error(err),
+		)
+		return
+	}
+	publishAudioEvent(events, audioID)
+	deleteOriginalAudio(ctx, systemService, s3, audioID, originalKey)
+}
+
+func deleteOriginalAudio(ctx context.Context, systemService SystemService, s3 ObjectStorage, audioID int, originalKey string) {
+	if originalKey == "" {
+		return
+	}
+	if err := deleteObject(ctx, s3, originalKey); err != nil {
+		logger.Log.Error("failed to delete original audio",
+			zap.Int("audioID", audioID),
+			zap.String("key", originalKey),
+			zap.Error(err),
+		)
+		return
+	}
+	if err := systemService.ClearOriginalAudio(ctx, audioID, originalKey); err != nil {
+		logger.Log.Error("failed to clear original audio key",
+			zap.Int("audioID", audioID),
+			zap.String("key", originalKey),
+			zap.Error(err),
+		)
+	}
+}
+
+func publishAudioEvent(events AudioEvents, audioID int) {
+	if events == nil {
+		return
+	}
+	events.Publish(audioID)
+}
+
+func audioFailedMessage(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "audio processing timed out"
+	}
+	return "audio processing failed"
+}
+
+func deleteObject(ctx context.Context, s3 ObjectStorage, key string) error {
+	deleteCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return s3.Delete(deleteCtx, key)
+}
+
+func makeFileName() (string, error) {
+	// определяем слайс байт нужной длины
+	b := make([]byte, 16)
+	_, err := rand.Read(b) // записываем байты в слайс b
+	if err != nil {
+		fmt.Printf("error: %v\n", err)
+		return "", err
+	}
+
+	return hex.EncodeToString(b), nil
+}

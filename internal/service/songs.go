@@ -9,8 +9,9 @@ import (
 )
 
 var (
-	ErrSongNotFound = errors.New("song not found")
-	ErrInvalidSong  = errors.New("invalid song")
+	ErrSongNotFound  = errors.New("song not found")
+	ErrInvalidSong   = errors.New("invalid song")
+	ErrAudioNotReady = errors.New("audio is not ready")
 )
 
 type SongsRepository interface {
@@ -50,10 +51,18 @@ func (s *SongsService) CreateSong(ctx context.Context, musicianID int, song mode
 	}
 	created, err := s.repo.CreateSong(ctx, musicianID, song)
 	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
+		switch {
+		case errors.Is(err, repository.ErrAudioURLMismatch):
+			return model.SongResponse{}, ErrInvalidSong
+		case errors.Is(err, repository.ErrAudioNotReady):
+			return model.SongResponse{}, ErrAudioNotReady
+		case errors.Is(err, repository.ErrAudioNotFound):
+			return model.SongResponse{}, ErrAudioNotFound
+		case errors.Is(err, repository.ErrNotFound):
 			return model.SongResponse{}, ErrMusicianNotFound
+		default:
+			return model.SongResponse{}, err
 		}
-		return model.SongResponse{}, err
 	}
 	return created, nil
 }
@@ -67,10 +76,18 @@ func (s *SongsService) PatchSong(ctx context.Context, musicianID int, songID int
 	}
 	updated, err := s.repo.PatchSong(ctx, musicianID, songID, song)
 	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
+		switch {
+		case errors.Is(err, repository.ErrAudioURLMismatch):
+			return model.SongResponse{}, ErrInvalidSong
+		case errors.Is(err, repository.ErrAudioNotReady):
+			return model.SongResponse{}, ErrAudioNotReady
+		case errors.Is(err, repository.ErrAudioNotFound):
+			return model.SongResponse{}, ErrAudioNotFound
+		case errors.Is(err, repository.ErrNotFound):
 			return model.SongResponse{}, ErrSongNotFound
+		default:
+			return model.SongResponse{}, err
 		}
-		return model.SongResponse{}, err
 	}
 	return updated, nil
 }

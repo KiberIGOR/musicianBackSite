@@ -176,6 +176,7 @@ type SongRequest struct {
 	ClipURL     string    `json:"clip_url"`
 	AvatarUrl   string    `json:"avatar_url"`
 	SongUrl     string    `json:"song_url"`
+	AudioID     int       `json:"audio_id"`
 	SongText    string    `json:"song_text"`
 	BandlinkURL string    `json:"bandlink_url"`
 	IsPublished bool      `json:"is_published"`
@@ -251,3 +252,28 @@ type EntityStatistics struct {
 //     TotalComments   int64 `json:"total_comments"`
 //     TotalPlays      int64 `json:"total_plays"`
 // }
+
+type UploadAudioResponce struct {
+	ID     int    `json:"id"`
+	Status string `json:"status"`
+}
+type PandingAudioResponce struct {
+	ID            int
+	Status        string
+	LockedAt      time.Time
+	OriginalS3Key string
+	SongLimiting  int
+	MusicianID    int
+}
+type StatusAudioResponce struct {
+	ID     int    `json:"id"`
+	Status string `json:"status"`
+	URL    string `json:"url,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+type AudioDeleteResponce struct {
+	ID            int
+	S3Key         string
+	OriginalS3Key string
+}
