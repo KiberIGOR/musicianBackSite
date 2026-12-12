@@ -119,8 +119,12 @@ func main() {
 	}
 	systemRepo := repository.NewSystemRepo(pool)
 	systemService := service.NewSystemService(systemRepo)
+	sysh := handler.NewSystemHandler(systemService)
+
+	filesRepo := repository.NewFilesRepo(pool)
+	filesService := service.NewFilesService(filesRepo)
 	audioEvents := audionotify.New()
-	sysh := handler.NewSystemHandler(systemService, s3storage, audioEvents)
+	fh := handler.NewFilesHandler(filesService, s3storage, audioEvents)
 
 	r := chi.NewRouter()
 	r.Use(logger.RequestLogger)
@@ -149,9 +153,9 @@ func main() {
 		r.Get("/api/v1/musician/{slug}/balance", mh.GetMusicianBalance)
 		r.Get("/api/v1/musician/{slug}/notifications", nh.GetNotifications)
 
-		r.Post("/api/v1/musician/{slug}/uploadaudio", sysh.UploadAudio)
-		r.Get("/api/v1/musician/{slug}/audio/{id}/events", sysh.AudioStatusSSEEvents)
-		r.Post("/api/v1/musician/{slug}/uploadimage", sysh.UploadImage)
+		r.Post("/api/v1/musician/{slug}/uploadaudio", fh.UploadAudio)
+		r.Get("/api/v1/musician/{slug}/audio/{id}/events", fh.AudioStatusSSEEvents)
+		r.Post("/api/v1/musician/{slug}/uploadimage", fh.UploadImage)
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(auth.AuthAdminMiddleware)
@@ -182,13 +186,13 @@ func main() {
 
 	ticker2 := time.NewTicker(5 * time.Second)
 	defer ticker2.Stop()
-	go workers.RunWorker2(workerCtx, systemService, s3storage, audioEvents, ticker2)
+	go workers.RunWorker2(workerCtx, filesService, s3storage, audioEvents, ticker2)
 
 	ticker3 := time.NewTicker(time.Hour)
 	defer ticker3.Stop()
-	go workers.RunWorker3(workerCtx, systemService, s3storage, ticker3)
+	go workers.RunWorker3(workerCtx, filesService, s3storage, ticker3)
 
-	go workers.RunWorker4(workerCtx, systemService, s3storage)
+	go workers.RunWorker4(workerCtx, filesService, s3storage)
 
 	// go func() {
 	// 	log.Println("pprof listening on :6060")

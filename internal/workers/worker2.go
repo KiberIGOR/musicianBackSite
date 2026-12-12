@@ -21,7 +21,7 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
-type SystemService interface {
+type FilesService interface {
 	GetPandingAudios(ctx context.Context) ([]model.PandingAudioResponce, error)
 	ChangeAudioProcessing(ctx context.Context, audioId int) (time.Time, error)
 	ChangeAudioReady(ctx context.Context, audioId int, url string, lockedAt time.Time) error
@@ -48,7 +48,7 @@ type AudioEvents interface {
 
 // Данный воркер обрабаотывает загруженные музыкальные композиции.
 // Для его работы неоходим установленный ffmpeg
-func RunWorker2(ctx context.Context, systemService SystemService, s3 ObjectStorage, events AudioEvents, ticker *time.Ticker) {
+func RunWorker2(ctx context.Context, filesService FilesService, s3 ObjectStorage, events AudioEvents, ticker *time.Ticker) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -57,15 +57,15 @@ func RunWorker2(ctx context.Context, systemService SystemService, s3 ObjectStora
 			if !ok {
 				return
 			}
-			process2(ctx, systemService, s3, events)
+			process2(ctx, filesService, s3, events)
 		}
 	}
 }
 
-func process2(ctx context.Context, systemService SystemService, s3 ObjectStorage, events AudioEvents) {
+func process2(ctx context.Context, filesService FilesService, s3 ObjectStorage, events AudioEvents) {
 	listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	audios, err := systemService.GetPandingAudios(listCtx)
+	audios, err := filesService.GetPandingAudios(listCtx)
 	if err != nil {
 		logger.Log.Error("worker2 failed to take audios", zap.Error(err))
 		return
@@ -84,21 +84,21 @@ func process2(ctx context.Context, systemService SystemService, s3 ObjectStorage
 			fileCtx, cancelFile := context.WithTimeout(ctx, 8*time.Minute)
 			defer cancelFile()
 
-			lockedAt, err := systemService.ChangeAudioProcessing(fileCtx, audioR.ID)
+			lockedAt, err := filesService.ChangeAudioProcessing(fileCtx, audioR.ID)
 			if err != nil {
 				logger.Log.Error("worker2 failed to claim audio", zap.Int("audioID", audioR.ID), zap.Error(err))
 				return
 			}
 			publishAudioEvent(events, audioR.ID)
-			processClaimedAudio(fileCtx, ctx, systemService, s3, events, audioR, lockedAt)
+			processClaimedAudio(fileCtx, ctx, filesService, s3, events, audioR, lockedAt)
 		}(audio)
 	}
 	wg.Wait()
 }
 
-func processClaimedAudio(fileCtx, workerCtx context.Context, systemService SystemService, s3 ObjectStorage, events AudioEvents, audio model.PandingAudioResponce, lockedAt time.Time) {
+func processClaimedAudio(fileCtx, workerCtx context.Context, filesService FilesService, s3 ObjectStorage, events AudioEvents, audio model.PandingAudioResponce, lockedAt time.Time) {
 	fail := func(cause error, userMsg string) {
-		markAudioFailed(workerCtx, systemService, s3, events, audio.ID, lockedAt, audio.OriginalS3Key, userMsg, cause)
+		markAudioFailed(workerCtx, filesService, s3, events, audio.ID, lockedAt, audio.OriginalS3Key, userMsg, cause)
 	}
 
 	reader, err := s3.Get(fileCtx, audio.OriginalS3Key)
@@ -179,7 +179,7 @@ func processClaimedAudio(fileCtx, workerCtx context.Context, systemService Syste
 		fail(err, audioFailedMessage(err))
 		return
 	}
-	if err := systemService.ChangeAudioReady(fileCtx, audio.ID, key, lockedAt); err != nil {
+	if err := filesService.ChangeAudioReady(fileCtx, audio.ID, key, lockedAt); err != nil {
 		logger.Log.Error("worker2 failed to mark audio ready",
 			zap.Int("audioID", audio.ID),
 			zap.String("key", key),
@@ -199,7 +199,7 @@ func processClaimedAudio(fileCtx, workerCtx context.Context, systemService Syste
 		return
 	}
 	publishAudioEvent(events, audio.ID)
-	deleteOriginalAudio(workerCtx, systemService, s3, audio.ID, audio.OriginalS3Key)
+	deleteOriginalAudio(workerCtx, filesService, s3, audio.ID, audio.OriginalS3Key)
 }
 
 func ffmpegArgs(inputPath, outputPath, codec string, songLimiting int) ([]string, error) {
@@ -220,7 +220,7 @@ func ffmpegArgs(inputPath, outputPath, codec string, songLimiting int) ([]string
 	return args, nil
 }
 
-func markAudioFailed(ctx context.Context, systemService SystemService, s3 ObjectStorage, events AudioEvents, audioID int, lockedAt time.Time, originalKey, userMsg string, cause error) {
+func markAudioFailed(ctx context.Context, filesService FilesService, s3 ObjectStorage, events AudioEvents, audioID int, lockedAt time.Time, originalKey, userMsg string, cause error) {
 	logger.Log.Error("worker2 audio processing failed",
 		zap.Int("audioID", audioID),
 		zap.String("error", userMsg),
@@ -228,7 +228,7 @@ func markAudioFailed(ctx context.Context, systemService SystemService, s3 Object
 	)
 	markCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := systemService.ChangeAudioFailed(markCtx, audioID, userMsg, lockedAt); err != nil {
+	if err := filesService.ChangeAudioFailed(markCtx, audioID, userMsg, lockedAt); err != nil {
 		logger.Log.Error("worker2 failed to mark audio as failed",
 			zap.Int("audioID", audioID),
 			zap.Error(err),
@@ -236,10 +236,10 @@ func markAudioFailed(ctx context.Context, systemService SystemService, s3 Object
 		return
 	}
 	publishAudioEvent(events, audioID)
-	deleteOriginalAudio(ctx, systemService, s3, audioID, originalKey)
+	deleteOriginalAudio(ctx, filesService, s3, audioID, originalKey)
 }
 
-func deleteOriginalAudio(ctx context.Context, systemService SystemService, s3 ObjectStorage, audioID int, originalKey string) {
+func deleteOriginalAudio(ctx context.Context, filesService FilesService, s3 ObjectStorage, audioID int, originalKey string) {
 	if originalKey == "" {
 		return
 	}
@@ -251,7 +251,7 @@ func deleteOriginalAudio(ctx context.Context, systemService SystemService, s3 Ob
 		)
 		return
 	}
-	if err := systemService.ClearOriginalAudio(ctx, audioID, originalKey); err != nil {
+	if err := filesService.ClearOriginalAudio(ctx, audioID, originalKey); err != nil {
 		logger.Log.Error("failed to clear original audio key",
 			zap.Int("audioID", audioID),
 			zap.String("key", originalKey),

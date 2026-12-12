@@ -15,7 +15,7 @@ const imageCleanupOffset = 30 * time.Minute
 
 // RunWorker4 раз в час удаляет картинки, которые дольше двух часов остаются в Pending.
 // Первый запуск сдвинут на 30 минут относительно worker3, и обе очистки берут cleanupLock.
-func RunWorker4(ctx context.Context, systemService SystemService, s3 ObjectStorage) {
+func RunWorker4(ctx context.Context, filesService FilesService, s3 ObjectStorage) {
 	if !wait(ctx, imageCleanupOffset) {
 		return
 	}
@@ -30,7 +30,7 @@ func RunWorker4(ctx context.Context, systemService SystemService, s3 ObjectStora
 				return
 			}
 			runExclusive(func() {
-				process4(ctx, systemService, s3)
+				process4(ctx, filesService, s3)
 			})
 		}
 	}
@@ -53,10 +53,10 @@ func runExclusive(fn func()) {
 	fn()
 }
 
-func process4(ctx context.Context, systemService SystemService, s3 ObjectStorage) {
+func process4(ctx context.Context, filesService FilesService, s3 ObjectStorage) {
 	tickCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	images, err := systemService.GetImagesToDelete(tickCtx)
+	images, err := filesService.GetImagesToDelete(tickCtx)
 	if err != nil {
 		logger.Log.Error("worker4 failed to take images", zap.Error(err))
 		return
@@ -66,12 +66,12 @@ func process4(ctx context.Context, systemService SystemService, s3 ObjectStorage
 			logger.Log.Error("worker4 context timeout", zap.Error(tickCtx.Err()))
 			return
 		}
-		deleteImage(tickCtx, systemService, s3, image)
+		deleteImage(tickCtx, filesService, s3, image)
 	}
 }
 
-func deleteImage(ctx context.Context, systemService SystemService, s3 ObjectStorage, image model.ImageDeleteResponce) {
-	if err := systemService.ChangeImageDelete(ctx, image.ID); err != nil {
+func deleteImage(ctx context.Context, filesService FilesService, s3 ObjectStorage, image model.ImageDeleteResponce) {
+	if err := filesService.ChangeImageDelete(ctx, image.ID); err != nil {
 		if errors.Is(err, service.ErrImageNotFound) {
 			return
 		}
@@ -91,7 +91,7 @@ func deleteImage(ctx context.Context, systemService SystemService, s3 ObjectStor
 			zap.String("key", image.S3Key),
 			zap.Error(err),
 		)
-		if restoreErr := systemService.RestoreImagePending(ctx, image.ID); restoreErr != nil {
+		if restoreErr := filesService.RestoreImagePending(ctx, image.ID); restoreErr != nil {
 			logger.Log.Error("worker4 failed to restore image pending",
 				zap.Int("imageID", image.ID),
 				zap.String("key", image.S3Key),
