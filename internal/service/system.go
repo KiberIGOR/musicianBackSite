@@ -13,6 +13,7 @@ var (
 	ErrAudioLimit    = errors.New("audio limit reached")
 	ErrAudioLockLost = errors.New("audio lock lost")
 	ErrAudioNotFound = errors.New("audio not found")
+	ErrImageNotFound = errors.New("image not found")
 )
 
 type SystemRepository interface {
@@ -28,6 +29,10 @@ type SystemRepository interface {
 	GetAudiosToDelete(ctx context.Context) ([]model.AudioDeleteResponce, error)
 	GetOriginalsToDelete(ctx context.Context) ([]model.AudioDeleteResponce, error)
 	ClearOriginalAudio(ctx context.Context, audioID int, originalS3Key string) error
+	CreatePendingImage(ctx context.Context, musicianID int, s3Key, imageURL string) (model.UploadImageResponce, error)
+	GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteResponce, error)
+	ChangeImageDelete(ctx context.Context, imageID int) error
+	RestoreImagePending(ctx context.Context, imageID int) error
 }
 
 type SystemService struct {
@@ -158,6 +163,42 @@ func (s *SystemService) RestoreAudioReady(ctx context.Context, audioId int) erro
 	err := s.repo.RestoreAudioReady(ctx, audioId)
 	if errors.Is(err, repository.ErrNotFound) {
 		return ErrAudioNotFound
+	}
+	return err
+}
+
+func (s *SystemService) CreatePendingImage(ctx context.Context, musicianID int, s3Key, imageURL string) (model.UploadImageResponce, error) {
+	if musicianID <= 0 {
+		return model.UploadImageResponce{}, ErrMusicianNotFound
+	}
+	if s3Key == "" || imageURL == "" {
+		return model.UploadImageResponce{}, errors.New("empty image key")
+	}
+	return s.repo.CreatePendingImage(ctx, musicianID, s3Key, imageURL)
+}
+
+func (s *SystemService) GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteResponce, error) {
+	return s.repo.GetImagesToDelete(ctx)
+}
+
+func (s *SystemService) ChangeImageDelete(ctx context.Context, imageID int) error {
+	if imageID <= 0 {
+		return errors.New("invalid image id")
+	}
+	err := s.repo.ChangeImageDelete(ctx, imageID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrImageNotFound
+	}
+	return err
+}
+
+func (s *SystemService) RestoreImagePending(ctx context.Context, imageID int) error {
+	if imageID <= 0 {
+		return errors.New("invalid image id")
+	}
+	err := s.repo.RestoreImagePending(ctx, imageID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrImageNotFound
 	}
 	return err
 }

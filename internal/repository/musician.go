@@ -305,8 +305,31 @@ func (r *MusicianRepo) CreateMusician(ctx context.Context, musician *model.Music
 }
 
 func (r *MusicianRepo) PatchMusician(ctx context.Context, musicianID int, req model.PatchMusicianRequest) (model.PatchMusicianResponse, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return model.PatchMusicianResponse{}, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var oldAvatar, oldBanner string
+	err = tx.QueryRow(ctx,
+		`SELECT COALESCE(avatar_url, ''), COALESCE(banner_url, '')
+		 FROM musicians
+		 WHERE id = $1 AND deleted_at IS NULL
+		 FOR UPDATE`,
+		musicianID,
+	).Scan(&oldAvatar, &oldBanner)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.PatchMusicianResponse{}, ErrNotFound
+		}
+		return model.PatchMusicianResponse{}, err
+	}
+
 	var musician model.PatchMusicianResponse
-	err := r.pool.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`UPDATE musicians
 		 SET avatar_url = NULLIF($2, ''),
 		     banner_url = NULLIF($3, ''),
@@ -365,6 +388,15 @@ func (r *MusicianRepo) PatchMusician(ctx context.Context, musicianID int, req mo
 		if errors.Is(err, pgx.ErrNoRows) {
 			return model.PatchMusicianResponse{}, ErrNotFound
 		}
+		return model.PatchMusicianResponse{}, err
+	}
+	if err = syncImageFileStatus(ctx, tx, musicianID,
+		imageURLChange{oldURL: oldAvatar, newURL: req.AvatarUrl},
+		imageURLChange{oldURL: oldBanner, newURL: req.BannerUrl},
+	); err != nil {
+		return model.PatchMusicianResponse{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return model.PatchMusicianResponse{}, err
 	}
 	return musician, nil

@@ -277,3 +277,12 @@ type AudioDeleteResponce struct {
 	S3Key         string
 	OriginalS3Key string
 }
+
+type UploadImageResponce struct {
+	URL string `json:"url"`
+}
+
+type ImageDeleteResponce struct {
+	ID    int
+	S3Key string
+}

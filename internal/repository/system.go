@@ -328,3 +328,78 @@ func (r *SystemRepo) audioExists(ctx context.Context, audioID int) (bool, error)
 	).Scan(&found)
 	return found, err
 }
+
+func (r *SystemRepo) CreatePendingImage(ctx context.Context, musicianID int, s3Key, imageURL string) (model.UploadImageResponce, error) {
+	var image model.UploadImageResponce
+	err := r.pool.QueryRow(ctx,
+		`INSERT INTO image_files (status, musician_id, s3_key, image_url)
+		 VALUES ('Pending', $1, $2, $3)
+		 RETURNING image_url`,
+		musicianID,
+		s3Key,
+		imageURL,
+	).Scan(&image.URL)
+	if err != nil {
+		return model.UploadImageResponce{}, err
+	}
+	return image, nil
+}
+
+func (r *SystemRepo) GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteResponce, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT id, COALESCE(s3_key, '')
+		 FROM image_files
+		 WHERE status = 'Pending'
+		   AND created_at < NOW() - INTERVAL '2 hours'
+		 ORDER BY created_at, id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	images := make([]model.ImageDeleteResponce, 0)
+	for rows.Next() {
+		var image model.ImageDeleteResponce
+		if err := rows.Scan(&image.ID, &image.S3Key); err != nil {
+			return nil, err
+		}
+		images = append(images, image)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return images, nil
+}
+
+func (r *SystemRepo) ChangeImageDelete(ctx context.Context, imageID int) error {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE image_files
+		 SET status = 'Deleted'
+		 WHERE id = $1 AND status = 'Pending'`,
+		imageID,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *SystemRepo) RestoreImagePending(ctx context.Context, imageID int) error {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE image_files
+		 SET status = 'Pending'
+		 WHERE id = $1 AND status = 'Deleted'`,
+		imageID,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

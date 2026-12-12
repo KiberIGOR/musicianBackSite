@@ -61,7 +61,15 @@ func (r *VideosRepo) GetVideos(ctx context.Context, musicianID int) ([]model.Vid
 }
 
 func (r *VideosRepo) CreateVideo(ctx context.Context, musicianID int, video model.VideoRequest) (model.VideoResponse, error) {
-	created, err := scanVideo(r.pool.QueryRow(ctx,
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return model.VideoResponse{}, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	created, err := scanVideo(tx.QueryRow(ctx,
 		`INSERT INTO videos (video_url, video_name, avatar_url, is_published, musician_id)
 		 VALUES (NULLIF($1, ''), NULLIF($2, ''), NULLIF($3, ''), $4, $5)
 		 RETURNING `+videoColumns,
@@ -78,11 +86,41 @@ func (r *VideosRepo) CreateVideo(ctx context.Context, musicianID int, video mode
 		}
 		return model.VideoResponse{}, err
 	}
+	if err = syncImageFileStatus(ctx, tx, musicianID, imageURLChange{newURL: video.AvatarUrl}); err != nil {
+		return model.VideoResponse{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return model.VideoResponse{}, err
+	}
 	return created, nil
 }
 
 func (r *VideosRepo) PatchVideo(ctx context.Context, musicianID int, videoID int, video model.VideoRequest) (model.VideoResponse, error) {
-	updated, err := scanVideo(r.pool.QueryRow(ctx,
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return model.VideoResponse{}, err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var oldAvatar string
+	err = tx.QueryRow(ctx,
+		`SELECT COALESCE(avatar_url, '')
+		 FROM videos
+		 WHERE id = $1 AND musician_id = $2
+		 FOR UPDATE`,
+		videoID,
+		musicianID,
+	).Scan(&oldAvatar)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.VideoResponse{}, ErrNotFound
+		}
+		return model.VideoResponse{}, err
+	}
+
+	updated, err := scanVideo(tx.QueryRow(ctx,
 		`UPDATE videos
 		 SET video_url = NULLIF($3, ''),
 		     video_name = NULLIF($4, ''),
@@ -103,11 +141,40 @@ func (r *VideosRepo) PatchVideo(ctx context.Context, musicianID int, videoID int
 		}
 		return model.VideoResponse{}, err
 	}
+	if err = syncImageFileStatus(ctx, tx, musicianID, imageURLChange{oldURL: oldAvatar, newURL: video.AvatarUrl}); err != nil {
+		return model.VideoResponse{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return model.VideoResponse{}, err
+	}
 	return updated, nil
 }
 
 func (r *VideosRepo) DeleteVideo(ctx context.Context, musicianID int, videoID int) error {
-	tag, err := r.pool.Exec(ctx,
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var avatar string
+	err = tx.QueryRow(ctx,
+		`SELECT COALESCE(avatar_url, '')
+		 FROM videos
+		 WHERE id = $1 AND musician_id = $2
+		 FOR UPDATE`,
+		videoID,
+		musicianID,
+	).Scan(&avatar)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	tag, err := tx.Exec(ctx,
 		`DELETE FROM videos WHERE id = $1 AND musician_id = $2`,
 		videoID, musicianID,
 	)
@@ -117,5 +184,8 @@ func (r *VideosRepo) DeleteVideo(ctx context.Context, musicianID int, videoID in
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if err = syncImageFileStatus(ctx, tx, musicianID, imageURLChange{oldURL: avatar}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

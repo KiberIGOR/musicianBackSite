@@ -188,6 +188,8 @@ func main() {
 	defer ticker3.Stop()
 	go workers.RunWorker3(workerCtx, systemService, s3storage, ticker3)
 
+	go workers.RunWorker4(workerCtx, systemService, s3storage)
+
 	// go func() {
 	// 	log.Println("pprof listening on :6060")
 	// 	if err := http.ListenAndServe(":6060", nil); err != nil {

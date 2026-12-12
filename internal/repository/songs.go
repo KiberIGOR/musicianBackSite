@@ -147,6 +147,9 @@ func (r *SongsRepo) CreateSong(ctx context.Context, musicianID int, song model.S
 			return model.SongResponse{}, ErrAudioNotFound
 		}
 	}
+	if err = syncImageFileStatus(ctx, tx, musicianID, imageURLChange{newURL: song.AvatarUrl}); err != nil {
+		return model.SongResponse{}, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return model.SongResponse{}, err
 	}
@@ -161,6 +164,23 @@ func (r *SongsRepo) PatchSong(ctx context.Context, musicianID int, songID int, s
 	defer func() {
 		_ = tx.Rollback(ctx)
 	}()
+
+	var oldAvatar string
+	err = tx.QueryRow(ctx,
+		`SELECT COALESCE(avatar_url, '')
+		 FROM songs
+		 WHERE id = $1 AND musician_id = $2
+		 FOR UPDATE`,
+		songID,
+		musicianID,
+	).Scan(&oldAvatar)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.SongResponse{}, ErrNotFound
+		}
+		return model.SongResponse{}, err
+	}
+
 	if song.AudioID > 0 {
 		var status string
 		var key *string
@@ -245,6 +265,9 @@ func (r *SongsRepo) PatchSong(ctx context.Context, musicianID int, songID int, s
 			return model.SongResponse{}, ErrAudioNotFound
 		}
 	}
+	if err = syncImageFileStatus(ctx, tx, musicianID, imageURLChange{oldURL: oldAvatar, newURL: song.AvatarUrl}); err != nil {
+		return model.SongResponse{}, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return model.SongResponse{}, err
 	}
@@ -252,7 +275,30 @@ func (r *SongsRepo) PatchSong(ctx context.Context, musicianID int, songID int, s
 }
 
 func (r *SongsRepo) DeleteSong(ctx context.Context, musicianID int, songID int) error {
-	tag, err := r.pool.Exec(ctx,
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	var avatar string
+	err = tx.QueryRow(ctx,
+		`SELECT COALESCE(avatar_url, '')
+		 FROM songs
+		 WHERE id = $1 AND musician_id = $2
+		 FOR UPDATE`,
+		songID,
+		musicianID,
+	).Scan(&avatar)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	tag, err := tx.Exec(ctx,
 		`DELETE FROM songs WHERE id = $1 AND musician_id = $2`,
 		songID, musicianID,
 	)
@@ -262,5 +308,8 @@ func (r *SongsRepo) DeleteSong(ctx context.Context, musicianID int, songID int) 
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if err = syncImageFileStatus(ctx, tx, musicianID, imageURLChange{oldURL: avatar}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

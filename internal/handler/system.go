@@ -30,6 +30,7 @@ type SystemService interface {
 	GetStatstics(ctx context.Context) (model.StatisticsResponse, error)
 	CheckMaxAudioLimit(ctx context.Context, musicianID int) error
 	CreatePadingAudio(ctx context.Context, musicianID int, originalS3Key string, filePromoLimitingInt int) (model.UploadAudioResponce, error)
+	CreatePendingImage(ctx context.Context, musicianID int, s3Key, imageURL string) (model.UploadImageResponce, error)
 	GetAudioStatus(ctx context.Context, musicianID, audioId int) (model.StatusAudioResponce, error)
 }
 
@@ -266,4 +267,104 @@ func writeAudioStatus(res http.ResponseWriter, flusher http.Flusher, status mode
 	}
 	flusher.Flush()
 	return nil
+}
+
+const maxImageBytes = 15 << 20 // 15 МиБ
+
+func (h *SystemHandler) UploadImage(res http.ResponseWriter, req *http.Request) {
+	ctx, cancel := context.WithTimeout(req.Context(), 30*time.Second)
+	defer cancel()
+	JWTResp, ok := req.Context().Value(auth.KeyJWTResponse).(model.JWTResponse)
+	if !ok {
+		respondInternalError(res, errors.New("UploadImage error: no JWTResponse"))
+		return
+	}
+
+	req.Body = http.MaxBytesReader(res, req.Body, maxImageBytes+1<<20)
+	if err := req.ParseMultipartForm(8 << 20); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			http.Error(res, "file too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(res, "invalid form", http.StatusBadRequest)
+		return
+	}
+	file, header, err := req.FormFile("file")
+	if err != nil {
+		http.Error(res, "invalid file", http.StatusBadRequest)
+		return
+	}
+	defer file.Close()
+	if header.Size <= 0 {
+		http.Error(res, "invalid file", http.StatusBadRequest)
+		return
+	}
+	if header.Size > maxImageBytes {
+		http.Error(res, "file too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	prefix := make([]byte, 512)
+	n, err := io.ReadFull(file, prefix)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		respondInternalError(res, err)
+		return
+	}
+	prefix = prefix[:n]
+	contentType, ext, ok := detectImage(prefix)
+	if !ok {
+		http.Error(res, "unsupported image type", http.StatusBadRequest)
+		return
+	}
+
+	fileName, err := makeFileName()
+	if err != nil {
+		respondInternalError(res, err)
+		return
+	}
+	key := fmt.Sprintf("images/%d/%s%s", JWTResp.MusicianID, fileName, ext)
+	body := io.MultiReader(bytes.NewReader(prefix), file)
+	if err := h.storage.Upload(ctx, key, contentType, body, header.Size); err != nil {
+		respondInternalError(res, err)
+		return
+	}
+
+	imageURL := h.storage.URL(key)
+	imageRes, err := h.system.CreatePendingImage(ctx, JWTResp.MusicianID, key, imageURL)
+	if err != nil {
+		if delErr := h.storage.Delete(ctx, key); delErr != nil {
+			respondInternalError(res, errors.Join(err, delErr))
+			return
+		}
+		if errors.Is(err, service.ErrMusicianNotFound) {
+			http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)
+			return
+		}
+		respondInternalError(res, err)
+		return
+	}
+	respondJSON(res, http.StatusCreated, model.APIResponse[model.UploadImageResponce]{
+		Data: imageRes,
+	})
+}
+
+func detectImage(prefix []byte) (contentType, ext string, ok bool) {
+	switch ct := http.DetectContentType(prefix); ct {
+	case "image/jpeg":
+		return ct, ".jpg", true
+	case "image/png":
+		return ct, ".png", true
+	case "image/gif":
+		return ct, ".gif", true
+	case "image/webp":
+		return ct, ".webp", true
+	}
+	if len(prefix) >= 12 && string(prefix[4:8]) == "ftyp" {
+		switch string(prefix[8:12]) {
+		case "avif", "avis":
+			return "image/avif", ".avif", true
+		}
+	}
+	return "", "", false
 }

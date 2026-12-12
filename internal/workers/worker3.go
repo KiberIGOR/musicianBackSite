@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/KiberIGOR/musicianBackSite/internal/logger"
@@ -10,6 +11,9 @@ import (
 	"github.com/KiberIGOR/musicianBackSite/internal/service"
 	"go.uber.org/zap"
 )
+
+// cleanupLock не даёт worker3 и worker4 удалять объекты одновременно.
+var cleanupLock sync.Mutex
 
 // RunWorker3 раз в час удаляет готовые аудио, которые так и не привязали к песне.
 func RunWorker3(ctx context.Context, systemService SystemService, s3 ObjectStorage, ticker *time.Ticker) {
@@ -21,7 +25,9 @@ func RunWorker3(ctx context.Context, systemService SystemService, s3 ObjectStora
 			if !ok {
 				return
 			}
-			process3(ctx, systemService, s3)
+			runExclusive(func() {
+				process3(ctx, systemService, s3)
+			})
 		}
 	}
 }

@@ -31,6 +31,9 @@ type SystemService interface {
 	GetAudiosToDelete(ctx context.Context) ([]model.AudioDeleteResponce, error)
 	GetOriginalsToDelete(ctx context.Context) ([]model.AudioDeleteResponce, error)
 	ClearOriginalAudio(ctx context.Context, audioID int, originalS3Key string) error
+	GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteResponce, error)
+	ChangeImageDelete(ctx context.Context, imageID int) error
+	RestoreImagePending(ctx context.Context, imageID int) error
 }
 
 type ObjectStorage interface {
