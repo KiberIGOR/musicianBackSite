@@ -270,7 +270,7 @@ type StatisticsResponse struct {
 	Files        FileStatistics   `json:"files"`
 	MoneyAdded   EntityStatistics `json:"money_added"`
 	MoneyReduced EntityStatistics `json:"money_reduced"`
-	
+
 	// Overview  OverviewStatistics `json:"overview"`
 }
 
