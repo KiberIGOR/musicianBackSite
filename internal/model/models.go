@@ -226,32 +226,6 @@ type NotificationRequest struct {
 	NewMessage string    `json:"new_message"`
 	NewDate    time.Time `json:"new_date"`
 }
-type StatisticsResponse struct {
-	Users        EntityStatistics `json:"users"`
-	Musicians    EntityStatistics `json:"musicians"`
-	Songs        EntityStatistics `json:"songs"`
-	Videos       EntityStatistics `json:"videos"`
-	Concerts     EntityStatistics `json:"concerts"`
-	Files        EntityStatistics `json:"files"`
-	MoneyAdded   EntityStatistics `json:"money_added"`
-	MoneyReduced EntityStatistics `json:"money_reduced"`
-
-	// Overview  OverviewStatistics `json:"overview"`
-}
-
-type EntityStatistics struct {
-	Total     int64 `json:"total"`
-	Today     int64 `json:"today"`
-	ThisWeek  int64 `json:"this_week"`
-	ThisMonth int64 `json:"this_month"`
-}
-
-// type OverviewStatistics struct {
-//     TotalViews      int64 `json:"total_views"`
-//     TotalLikes      int64 `json:"total_likes"`
-//     TotalComments   int64 `json:"total_comments"`
-//     TotalPlays      int64 `json:"total_plays"`
-// }
 
 type UploadAudioResponce struct {
 	ID     int    `json:"id"`
@@ -286,3 +260,40 @@ type ImageDeleteResponce struct {
 	ID    int
 	S3Key string
 }
+
+type StatisticsResponse struct {
+	Users        EntityStatistics `json:"users"`
+	Musicians    EntityStatistics `json:"musicians"`
+	Songs        EntityStatistics `json:"songs"`
+	Videos       EntityStatistics `json:"videos"`
+	Concerts     EntityStatistics `json:"concerts"`
+	Files        FileStatistics   `json:"files"`
+	MoneyAdded   EntityStatistics `json:"money_added"`
+	MoneyReduced EntityStatistics `json:"money_reduced"`
+	
+	// Overview  OverviewStatistics `json:"overview"`
+}
+
+type EntityStatistics struct {
+	Total     int64 `json:"total"`
+	Today     int64 `json:"today"`
+	ThisWeek  int64 `json:"this_week"`
+	ThisMonth int64 `json:"this_month"`
+}
+
+type FileStatistics struct {
+	Audio  FileKindStatistics `json:"audio"`
+	Images FileKindStatistics `json:"images"`
+}
+
+type FileKindStatistics struct {
+	Uploaded EntityStatistics `json:"uploaded"`
+	Deleted  EntityStatistics `json:"deleted"`
+}
+
+// type OverviewStatistics struct {
+//     TotalViews      int64 `json:"total_views"`
+//     TotalLikes      int64 `json:"total_likes"`
+//     TotalComments   int64 `json:"total_comments"`
+//     TotalPlays      int64 `json:"total_plays"`
+// }

@@ -147,7 +147,7 @@ func (m *MusicianService) GetBalance(ctx context.Context, musicianID int) (model
 	}, nil
 }
 func (m *MusicianService) IncreaseBalance(ctx context.Context, musicianID int, add float64) (model.MusicianBalanceResponse, error) {
-	if add <= 0 {
+	if add == 0 {
 		return model.MusicianBalanceResponse{}, ErrInvalidAmount
 	}
 	balance, monthlyFee, err := m.repo.IncreaseBalance(ctx, musicianID, add)

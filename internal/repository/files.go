@@ -196,7 +196,7 @@ func (r *FilesRepo) ChangeAudioFailed(ctx context.Context, audioID int, audioErr
 func (r *FilesRepo) ChangeAudioDelete(ctx context.Context, audioID int) error {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE audio_files
-		 SET status = 'Deleted'
+		 SET status = 'Deleted', deleted_at = NOW()
 		 WHERE id = $1 AND song_id IS NULL AND status = 'Ready'`,
 		audioID,
 	)
@@ -212,7 +212,7 @@ func (r *FilesRepo) ChangeAudioDelete(ctx context.Context, audioID int) error {
 func (r *FilesRepo) RestoreAudioReady(ctx context.Context, audioID int) error {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE audio_files
-		 SET status = 'Ready'
+		 SET status = 'Ready', deleted_at = NULL
 		 WHERE id = $1 AND song_id IS NULL AND status = 'Deleted'`,
 		audioID,
 	)
@@ -375,7 +375,7 @@ func (r *FilesRepo) GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteR
 func (r *FilesRepo) ChangeImageDelete(ctx context.Context, imageID int) error {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE image_files
-		 SET status = 'Deleted'
+		 SET status = 'Deleted', deleted_at = NOW()
 		 WHERE id = $1 AND status = 'Pending'`,
 		imageID,
 	)
@@ -391,7 +391,7 @@ func (r *FilesRepo) ChangeImageDelete(ctx context.Context, imageID int) error {
 func (r *FilesRepo) RestoreImagePending(ctx context.Context, imageID int) error {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE image_files
-		 SET status = 'Pending'
+		 SET status = 'Pending', deleted_at = NULL
 		 WHERE id = $1 AND status = 'Deleted'`,
 		imageID,
 	)

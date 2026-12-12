@@ -317,8 +317,8 @@ func (h *MusicianHandler) PostIncreaseBalance(res http.ResponseWriter, req *http
 		respondBadRequest(res, err)
 		return
 	}
-	if bodyReq.Add <= 0 {
-		respondBadRequest(res, errors.New("amount must be greater than zero"))
+	if bodyReq.Add == 0 {
+		respondBadRequest(res, errors.New("amount must not be zero"))
 		return
 	}
 	balance, err := h.musician.IncreaseBalance(ctx, musicianID, bodyReq.Add)

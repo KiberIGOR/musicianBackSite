@@ -458,7 +458,11 @@ const (
 )
 
 func (r *MusicianRepo) IncreaseBalance(ctx context.Context, musicianID int, add float64) (float64, float64, error) {
-	return r.changeBalance(ctx, musicianID, add, balanceDeposit)
+	txType := balanceDeposit
+	if add < 0 {
+		txType = balanceWithdrawal
+	}
+	return r.changeBalance(ctx, musicianID, add, txType)
 }
 
 func (r *MusicianRepo) DecreaseBalance(ctx context.Context, musicianID int, reduce float64) (float64, float64, error) {
