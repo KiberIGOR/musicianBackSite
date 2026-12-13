@@ -38,7 +38,6 @@ import (
 var (
 	buildVersion string
 	buildDate    string
-	buildCommit  string
 )
 
 func buildLabel(value string) string {
@@ -58,7 +57,6 @@ func (nilPinger) Ping(ctx context.Context) error {
 func main() {
 	fmt.Println("Build version:", buildLabel(buildVersion))
 	fmt.Println("Build date:", buildLabel(buildDate))
-	fmt.Println("Build commit:", buildLabel(buildCommit))
 
 	cfg := config.Parse()
 

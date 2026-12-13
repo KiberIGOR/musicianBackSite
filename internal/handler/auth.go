@@ -59,15 +59,6 @@ func parseAuthRequest(req *http.Request) (model.AuthRequest, error) {
 	return creds, nil
 }
 
-func (h *AuthHandler) setAuthorization(res http.ResponseWriter, req *http.Request, userID int, role string, musicianID int) error {
-	token, err := h.auth.BuildJWTString(req.Context(), userID, role, musicianID)
-	if err != nil {
-		return err
-	}
-	res.Header().Set("Authorization", "Bearer "+token)
-	return nil
-}
-
 func (h *AuthHandler) PostRegisterUser(res http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	defer cancel()
@@ -128,13 +119,16 @@ func (h *AuthHandler) PostAuth(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if err := h.setAuthorization(res, req, user.ID, user.Role, user.MusicianID); err != nil {
+	token, err := h.auth.BuildJWTString(req.Context(), user.ID, user.Role, user.MusicianID)
+	if err != nil {
 		logger.Log.Error("failed to build JWT", zap.Int("user_id", user.ID), zap.Error(err))
 		respondInternalError(res, err)
 		return
 	}
 
-	res.WriteHeader(http.StatusOK)
+	respondJSON(res, http.StatusOK, model.APIResponse[model.TokenResponse]{
+		Data: model.TokenResponse{Token: token},
+	})
 }
 
 func (h *AuthHandler) PatchChangePassword(res http.ResponseWriter, req *http.Request) {

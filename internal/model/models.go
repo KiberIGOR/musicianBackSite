@@ -34,6 +34,10 @@ type AuthResponse struct {
 	MusicianID int
 }
 
+type TokenResponse struct {
+	Token string `json:"token"`
+}
+
 type JWTResponse struct {
 	UserID     int
 	Role       string
