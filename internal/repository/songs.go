@@ -44,14 +44,15 @@ func scanSong(row pgx.Row) (model.SongResponse, error) {
 	return song, err
 }
 
-func (r *SongsRepo) GetSongs(ctx context.Context, musicianID int) ([]model.SongResponse, error) {
-	rows, err := r.pool.Query(ctx,
-		`SELECT `+songColumns+`
+func (r *SongsRepo) GetSongs(ctx context.Context, musicianID int, publishedOnly bool) ([]model.SongResponse, error) {
+	query := `SELECT ` + songColumns + `
 		 FROM songs
-		 WHERE musician_id = $1 AND is_published IS TRUE
-		 ORDER BY released_at DESC, id DESC`,
-		musicianID,
-	)
+		 WHERE musician_id = $1`
+	if publishedOnly {
+		query += ` AND is_published IS TRUE`
+	}
+	query += ` ORDER BY released_at DESC, id DESC`
+	rows, err := r.pool.Query(ctx, query, musicianID)
 	if err != nil {
 		return nil, err
 	}

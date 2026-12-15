@@ -33,14 +33,15 @@ func scanVideo(row pgx.Row) (model.VideoResponse, error) {
 	return video, err
 }
 
-func (r *VideosRepo) GetVideos(ctx context.Context, musicianID int) ([]model.VideoResponse, error) {
-	rows, err := r.pool.Query(ctx,
-		`SELECT `+videoColumns+`
+func (r *VideosRepo) GetVideos(ctx context.Context, musicianID int, publishedOnly bool) ([]model.VideoResponse, error) {
+	query := `SELECT ` + videoColumns + `
 		 FROM videos
-		 WHERE musician_id = $1 AND is_published IS TRUE
-		 ORDER BY created_at DESC, id DESC`,
-		musicianID,
-	)
+		 WHERE musician_id = $1`
+	if publishedOnly {
+		query += ` AND is_published IS TRUE`
+	}
+	query += ` ORDER BY created_at DESC, id DESC`
+	rows, err := r.pool.Query(ctx, query, musicianID)
 	if err != nil {
 		return nil, err
 	}

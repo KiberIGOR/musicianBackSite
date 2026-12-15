@@ -17,7 +17,7 @@ import (
 
 type SongsService interface {
 	DeleteSong(ctx context.Context, musicianID int, songID int) error
-	GetSongs(ctx context.Context, musicianID int) ([]model.SongResponse, error)
+	GetSongs(ctx context.Context, musicianID int, publishedOnly bool) ([]model.SongResponse, error)
 	CreateSong(ctx context.Context, musicianID int, song model.SongRequest) (model.SongResponse, error)
 	PatchSong(ctx context.Context, musicianID int, songID int, song model.SongRequest) (model.SongResponse, error)
 }
@@ -63,6 +63,14 @@ func (h *SongsHandler) DeleteSong(res http.ResponseWriter, req *http.Request) {
 }
 
 func (h *SongsHandler) GetSongs(res http.ResponseWriter, req *http.Request) {
+	h.getSongs(res, req, true)
+}
+
+func (h *SongsHandler) GetAllSongs(res http.ResponseWriter, req *http.Request) {
+	h.getSongs(res, req, false)
+}
+
+func (h *SongsHandler) getSongs(res http.ResponseWriter, req *http.Request, publishedOnly bool) {
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	defer cancel()
 
@@ -80,7 +88,7 @@ func (h *SongsHandler) GetSongs(res http.ResponseWriter, req *http.Request) {
 		respondInternalError(res, err)
 		return
 	}
-	songs, err := h.songs.GetSongs(ctx, musicianID)
+	songs, err := h.songs.GetSongs(ctx, musicianID, publishedOnly)
 	if err != nil {
 		if errors.Is(err, service.ErrMusicianNotFound) {
 			http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)

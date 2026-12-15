@@ -17,7 +17,7 @@ import (
 
 type ConcertsService interface {
 	DeleteConcert(ctx context.Context, musicianID int, concertID int) error
-	GetConcerts(ctx context.Context, musicianID int) ([]model.ConcertResponse, error)
+	GetConcerts(ctx context.Context, musicianID int, publishedOnly bool) ([]model.ConcertResponse, error)
 	CreateConcert(ctx context.Context, musicianID int, concert model.ConcertRequest) (model.ConcertResponse, error)
 	PatchConcert(ctx context.Context, musicianID int, concertID int, concert model.ConcertRequest) (model.ConcertResponse, error)
 }
@@ -62,6 +62,14 @@ func (h *ConcertsHandler) DeleteConcert(res http.ResponseWriter, req *http.Reque
 }
 
 func (h *ConcertsHandler) GetConcerts(res http.ResponseWriter, req *http.Request) {
+	h.getConcerts(res, req, true)
+}
+
+func (h *ConcertsHandler) GetAllConcerts(res http.ResponseWriter, req *http.Request) {
+	h.getConcerts(res, req, false)
+}
+
+func (h *ConcertsHandler) getConcerts(res http.ResponseWriter, req *http.Request, publishedOnly bool) {
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	defer cancel()
 
@@ -79,7 +87,7 @@ func (h *ConcertsHandler) GetConcerts(res http.ResponseWriter, req *http.Request
 		respondInternalError(res, err)
 		return
 	}
-	concerts, err := h.concerts.GetConcerts(ctx, musicianID)
+	concerts, err := h.concerts.GetConcerts(ctx, musicianID, publishedOnly)
 	if err != nil {
 		if errors.Is(err, service.ErrMusicianNotFound) {
 			http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)

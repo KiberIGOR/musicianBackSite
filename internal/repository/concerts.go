@@ -43,14 +43,15 @@ func scanConcert(row pgx.Row) (model.ConcertResponse, error) {
 	return concert, nil
 }
 
-func (r *ConcertsRepo) GetConcerts(ctx context.Context, musicianID int) ([]model.ConcertResponse, error) {
-	rows, err := r.pool.Query(ctx,
-		`SELECT `+concertColumns+`
+func (r *ConcertsRepo) GetConcerts(ctx context.Context, musicianID int, publishedOnly bool) ([]model.ConcertResponse, error) {
+	query := `SELECT ` + concertColumns + `
 		 FROM concerts
-		 WHERE musician_id = $1 AND is_published IS TRUE
-		 ORDER BY concert_date DESC, id DESC`,
-		musicianID,
-	)
+		 WHERE musician_id = $1`
+	if publishedOnly {
+		query += ` AND is_published IS TRUE`
+	}
+	query += ` ORDER BY concert_date DESC, id DESC`
+	rows, err := r.pool.Query(ctx, query, musicianID)
 	if err != nil {
 		return nil, err
 	}

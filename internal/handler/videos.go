@@ -17,7 +17,7 @@ import (
 
 type VideosService interface {
 	DeleteVideo(ctx context.Context, musicianID int, videoID int) error
-	GetVideos(ctx context.Context, musicianID int) ([]model.VideoResponse, error)
+	GetVideos(ctx context.Context, musicianID int, publishedOnly bool) ([]model.VideoResponse, error)
 	CreateVideo(ctx context.Context, musicianID int, video model.VideoRequest) (model.VideoResponse, error)
 	PatchVideo(ctx context.Context, musicianID int, videoID int, video model.VideoRequest) (model.VideoResponse, error)
 }
@@ -62,6 +62,14 @@ func (h *VideosHandler) DeleteVideo(res http.ResponseWriter, req *http.Request) 
 }
 
 func (h *VideosHandler) GetVideos(res http.ResponseWriter, req *http.Request) {
+	h.getVideos(res, req, true)
+}
+
+func (h *VideosHandler) GetAllVideos(res http.ResponseWriter, req *http.Request) {
+	h.getVideos(res, req, false)
+}
+
+func (h *VideosHandler) getVideos(res http.ResponseWriter, req *http.Request, publishedOnly bool) {
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	defer cancel()
 
@@ -79,7 +87,7 @@ func (h *VideosHandler) GetVideos(res http.ResponseWriter, req *http.Request) {
 		respondInternalError(res, err)
 		return
 	}
-	videos, err := h.videos.GetVideos(ctx, musicianID)
+	videos, err := h.videos.GetVideos(ctx, musicianID, publishedOnly)
 	if err != nil {
 		if errors.Is(err, service.ErrMusicianNotFound) {
 			http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)

@@ -14,7 +14,7 @@ var (
 )
 
 type VideosRepository interface {
-	GetVideos(ctx context.Context, musicianID int) ([]model.VideoResponse, error)
+	GetVideos(ctx context.Context, musicianID int, publishedOnly bool) ([]model.VideoResponse, error)
 	CreateVideo(ctx context.Context, musicianID int, video model.VideoRequest) (model.VideoResponse, error)
 	PatchVideo(ctx context.Context, musicianID int, videoID int, video model.VideoRequest) (model.VideoResponse, error)
 	DeleteVideo(ctx context.Context, musicianID int, videoID int) error
@@ -30,11 +30,11 @@ func NewVideosService(repo VideosRepository) *VideosService {
 	}
 }
 
-func (v *VideosService) GetVideos(ctx context.Context, musicianID int) ([]model.VideoResponse, error) {
+func (v *VideosService) GetVideos(ctx context.Context, musicianID int, publishedOnly bool) ([]model.VideoResponse, error) {
 	if musicianID <= 0 {
 		return nil, ErrMusicianNotFound
 	}
-	videos, err := v.repo.GetVideos(ctx, musicianID)
+	videos, err := v.repo.GetVideos(ctx, musicianID, publishedOnly)
 	if err != nil {
 		return nil, err
 	}

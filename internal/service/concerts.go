@@ -14,7 +14,7 @@ var (
 )
 
 type ConcertsRepository interface {
-	GetConcerts(ctx context.Context, musicianID int) ([]model.ConcertResponse, error)
+	GetConcerts(ctx context.Context, musicianID int, publishedOnly bool) ([]model.ConcertResponse, error)
 	CreateConcert(ctx context.Context, musicianID int, concert model.ConcertRequest) (model.ConcertResponse, error)
 	PatchConcert(ctx context.Context, musicianID int, concertID int, concert model.ConcertRequest) (model.ConcertResponse, error)
 	DeleteConcert(ctx context.Context, musicianID int, concertID int) error
@@ -30,11 +30,11 @@ func NewConcertsService(repo ConcertsRepository) *ConcertsService {
 	}
 }
 
-func (c *ConcertsService) GetConcerts(ctx context.Context, musicianID int) ([]model.ConcertResponse, error) {
+func (c *ConcertsService) GetConcerts(ctx context.Context, musicianID int, publishedOnly bool) ([]model.ConcertResponse, error) {
 	if musicianID <= 0 {
 		return nil, ErrMusicianNotFound
 	}
-	concerts, err := c.repo.GetConcerts(ctx, musicianID)
+	concerts, err := c.repo.GetConcerts(ctx, musicianID, publishedOnly)
 	if err != nil {
 		return nil, err
 	}
