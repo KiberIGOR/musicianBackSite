@@ -1,0 +1,74 @@
+services:
+  rustfs-perms:
+    image: alpine:3.21
+    user: root
+    volumes:
+      - rustfs_data:/data
+    command: ["sh", "-c", "chown -R 10001:10001 /data"]
+    restart: "no"
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: musician-rustfs
+    depends_on:
+      rustfs-perms:
+        condition: service_completed_successfully
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_REGION: us-east-1
+      RUSTFS_ACCESS_KEY: musician
+      RUSTFS_SECRET_KEY: musician-local-secret
+      RUSTFS_OBS_LOGGER_LEVEL: info
+    volumes:
+      - rustfs_data:/data
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--connect-timeout", "3", "--max-time", "5", "http://127.0.0.1:9000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    restart: unless-stopped
+
+  rustfs-init:
+    image: amazon/aws-cli:2.27.49
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      AWS_ACCESS_KEY_ID: musician
+      AWS_SECRET_ACCESS_KEY: musician-local-secret
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_S3_ADDRESSING_STYLE: path
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        endpoint=http://rustfs:9000
+        bucket=musician
+        if ! aws s3api head-bucket --bucket "$$bucket" --endpoint-url "$$endpoint" >/dev/null 2>&1; then
+          aws s3api create-bucket --bucket "$$bucket" --endpoint-url "$$endpoint"
+        fi
+        aws s3api put-public-access-block \
+          --bucket "$$bucket" \
+          --endpoint-url "$$endpoint" \
+          --public-access-block-configuration BlockPublicAcls=false,IgnorePublicAcls=false,BlockPublicPolicy=false,RestrictPublicBuckets=false \
+          || true
+        aws s3api put-bucket-policy \
+          --bucket "$$bucket" \
+          --endpoint-url "$$endpoint" \
+          --policy '{"Version":"2012-10-17","Statement":[{"Sid":"PublicRead","Effect":"Allow","Principal":"*","Action":["s3:GetObject"],"Resource":["arn:aws:s3:::musician/*"]}]}'
+        echo "bucket $$bucket is ready"
+    restart: "no"
+
+volumes:
+  rustfs_data:
