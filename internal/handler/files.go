@@ -100,7 +100,10 @@ func (h *FilesHandler) UploadAudio(res http.ResponseWriter, req *http.Request) {
 		http.Error(res, "unsupported audio type", http.StatusBadRequest)
 		return
 	}
-	body := io.MultiReader(bytes.NewReader(prefix), file)
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		respondInternalError(res, err)
+		return
+	}
 	//Генерируем файл name для s3
 	fileName, err := makeFileName()
 	if err != nil {
@@ -108,7 +111,7 @@ func (h *FilesHandler) UploadAudio(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 	key := fmt.Sprintf("audio/original/%d/%s", JWTResp.MusicianID, fileName)
-	if err := h.storage.Upload(ctx, key, header.Header.Get("Content-Type"), body, header.Size); err != nil {
+	if err := h.storage.Upload(ctx, key, header.Header.Get("Content-Type"), file, header.Size); err != nil {
 		respondInternalError(res, err)
 		return
 	}
@@ -309,8 +312,11 @@ func (h *FilesHandler) UploadImage(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 	key := fmt.Sprintf("images/%d/%s%s", JWTResp.MusicianID, fileName, ext)
-	body := io.MultiReader(bytes.NewReader(prefix), file)
-	if err := h.storage.Upload(ctx, key, contentType, body, header.Size); err != nil {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		respondInternalError(res, err)
+		return
+	}
+	if err := h.storage.Upload(ctx, key, contentType, file, header.Size); err != nil {
 		respondInternalError(res, err)
 		return
 	}
