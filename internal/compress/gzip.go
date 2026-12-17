@@ -42,6 +42,10 @@ func (c *compressWriter) Flush() {
 	}
 }
 
+func (c *compressWriter) Unwrap() http.ResponseWriter {
+	return c.w
+}
+
 func (c *compressWriter) WriteHeader(statusCode int) {
 	contentType := c.w.Header().Get("Content-Type")
 	c.shouldCompress = strings.Contains(contentType, "application/json") ||

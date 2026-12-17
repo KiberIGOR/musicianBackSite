@@ -56,6 +56,10 @@ func (r *loggingResponseWriter) Flush() {
 	}
 }
 
+func (r *loggingResponseWriter) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
+}
+
 // RequestLogger — middleware-логер для входящих HTTP-запросов.
 func RequestLogger(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

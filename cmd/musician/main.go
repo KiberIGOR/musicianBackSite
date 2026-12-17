@@ -244,8 +244,18 @@ func main() {
 }
 
 func newHTTPServer(cfg *config.Config, handler http.Handler) (*http.Server, error) {
+	// Чтение и запись покрывают загрузку аудио: хендлер ограничен двумя минутами,
+	// дедлайн считается с начала запроса. SSE снимает оба дедлайна на время потока.
+	srv := &http.Server{
+		Addr:              cfg.Address,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       2*time.Minute + 15*time.Second,
+		WriteTimeout:      2*time.Minute + 15*time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
 	if !cfg.EnableHTTPS {
-		return &http.Server{Addr: cfg.Address, Handler: handler}, nil
+		return srv, nil
 	}
 
 	host, err := tlsHost(cfg.TLSDomain)
@@ -258,11 +268,8 @@ func newHTTPServer(cfg *config.Config, handler http.Handler) (*http.Server, erro
 		Prompt:     autocert.AcceptTOS,
 		HostPolicy: autocert.HostWhitelist(host),
 	}
-	return &http.Server{
-		Addr:      cfg.Address,
-		Handler:   handler,
-		TLSConfig: manager.TLSConfig(),
-	}, nil
+	srv.TLSConfig = manager.TLSConfig()
+	return srv, nil
 }
 
 func tlsHost(domain string) (string, error) {

@@ -185,6 +185,11 @@ func (h *FilesHandler) AudioStatusSSEEvents(res http.ResponseWriter, req *http.R
 		http.Error(res, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	// Поток живёт, пока обрабатывается аудио. Серверные дедлайны рассчитаны на обычный запрос.
+	if err = clearStreamDeadlines(res); err != nil {
+		respondInternalError(res, err)
+		return
+	} 
 	res.Header().Set("Content-Type", "text/event-stream")
 	res.Header().Set("Cache-Control", "no-cache")
 	res.Header().Set("X-Accel-Buffering", "no")
@@ -233,6 +238,17 @@ func (h *FilesHandler) audioStatus(ctx context.Context, musicianID, audioID int)
 	return status, nil
 }
 
+func clearStreamDeadlines(res http.ResponseWriter) error {
+	rc := http.NewResponseController(res)
+	if err := rc.SetReadDeadline(time.Time{}); err != nil {
+		return fmt.Errorf("clear read deadline: %w", err)
+	}
+	if err := rc.SetWriteDeadline(time.Time{}); err != nil {
+		return fmt.Errorf("clear write deadline: %w", err)
+	}
+	return nil
+}
+
 func writeAudioStatusError(res http.ResponseWriter, err error) {
 	if errors.Is(err, service.ErrAudioNotFound) || errors.Is(err, service.ErrMusicianNotFound) {
 		http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)
@@ -242,7 +258,7 @@ func writeAudioStatusError(res http.ResponseWriter, err error) {
 }
 
 func audioStatusFinished(status string) bool {
-	return status == "Ready" || status == "Failed"
+	return status == "Ready" || status == "Failed" || status == "Deleted"
 }
 
 func writeAudioStatus(res http.ResponseWriter, flusher http.Flusher, status model.StatusAudioResponce) error {
