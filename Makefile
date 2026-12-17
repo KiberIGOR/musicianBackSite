@@ -32,6 +32,7 @@ build: musician
 
 run: ./musician \
 		-a= \
+		-domain= \
 		-d= \
 		-s3e= \
 		-s3r= \

@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -247,7 +248,7 @@ func newHTTPServer(cfg *config.Config, handler http.Handler) (*http.Server, erro
 		return &http.Server{Addr: cfg.Address, Handler: handler}, nil
 	}
 
-	host, err := tlsHostFromBaseURL(cfg.Address)
+	host, err := tlsHost(cfg.TLSDomain)
 	if err != nil {
 		return nil, fmt.Errorf("https: %w", err)
 	}
@@ -264,16 +265,18 @@ func newHTTPServer(cfg *config.Config, handler http.Handler) (*http.Server, erro
 	}, nil
 }
 
-func tlsHostFromBaseURL(baseURL string) (string, error) {
-	u, err := url.Parse(baseURL)
-	if err != nil {
-		return "", fmt.Errorf("parse base_url: %w", err)
+func tlsHost(domain string) (string, error) {
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		return "", errors.New("public domain is required when HTTPS is enabled")
 	}
-	host := u.Hostname()
-	if host == "" {
-		return "", errors.New("base_url must contain a host for HTTPS")
+	if strings.Contains(domain, "://") || strings.ContainsAny(domain, "/?#") {
+		return "", fmt.Errorf("public domain %q must be a hostname, not a URL", domain)
 	}
-	return host, nil
+	if _, _, err := net.SplitHostPort(domain); err == nil || strings.Contains(domain, ":") {
+		return "", fmt.Errorf("public domain %q must be a hostname without a port", domain)
+	}
+	return domain, nil
 }
 
 func runMigrations(dsn string) error {

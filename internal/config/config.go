@@ -9,6 +9,7 @@ import (
 
 type Config struct {
 	Address       string
+	TLSDomain     string
 	DataBaseDSN   string
 	SecretKey     string
 	EnableHTTPS   bool
@@ -22,7 +23,8 @@ type Config struct {
 
 func Parse() *Config {
 	cfg := &Config{}
-	flag.StringVar(&cfg.Address, "a", "localhost:8080", "address and port for redirect url")
+	flag.StringVar(&cfg.Address, "a", "localhost:8080", "HTTP server listen address (host:port)")
+	flag.StringVar(&cfg.TLSDomain, "domain", "", "public domain name for the TLS certificate")
 	ps := fmt.Sprintf("postgres://%s:%s@localhost:5432/musicianBackSite?sslmode=disable", "musician", "musician")
 	flag.StringVar(&cfg.DataBaseDSN, "d", ps, "dsn string for database setting")
 	flag.StringVar(&cfg.S3Endpoint, "s3e", "", "S3 Endpoint")
@@ -37,6 +39,10 @@ func Parse() *Config {
 
 	if envRunAddr := os.Getenv("RUN_ADDRESS"); envRunAddr != "" {
 		cfg.Address = envRunAddr
+	}
+
+	if envDomain := os.Getenv("TLS_DOMAIN"); envDomain != "" {
+		cfg.TLSDomain = envDomain
 	}
 
 	if envRunAddr := os.Getenv("DATABASE_URI"); envRunAddr != "" {
