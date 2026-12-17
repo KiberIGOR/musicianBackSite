@@ -72,6 +72,23 @@ func (r *SongsRepo) GetSongs(ctx context.Context, musicianID int, publishedOnly 
 	return songs, nil
 }
 
+func (r *SongsRepo) GetSong(ctx context.Context, musicianID, songID int) (model.SongResponse, error) {
+	song, err := scanSong(r.pool.QueryRow(ctx,
+		`SELECT `+songColumns+`
+		 FROM songs
+		 WHERE id = $1 AND musician_id = $2 AND is_published IS TRUE`,
+		songID,
+		musicianID,
+	))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.SongResponse{}, ErrNotFound
+		}
+		return model.SongResponse{}, err
+	}
+	return song, nil
+}
+
 func (r *SongsRepo) CreateSong(ctx context.Context, musicianID int, song model.SongRequest) (model.SongResponse, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {

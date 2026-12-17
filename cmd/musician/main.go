@@ -132,6 +132,7 @@ func main() {
 
 	r.Get("/api/v1/musician/{slug}", mh.GetMusician)
 	r.Get("/api/v1/musician/{slug}/songs", sh.GetSongs)
+	r.Get("/api/v1/musician/{slug}/song/{id}", sh.GetSong)
 	r.Get("/api/v1/musician/{slug}/videos", vh.GetVideos)
 	r.Get("/api/v1/musician/{slug}/concerts", ch.GetConcerts)
 	r.Group(func(r chi.Router) {
@@ -143,8 +144,8 @@ func main() {
 		r.Patch("/api/v1/musician/{slug}/songs/{id}", sh.PatchSong)
 		r.Delete("/api/v1/musician/{slug}/songs/{id}", sh.DeleteSong)
 		r.Get("/api/v1/musician/{slug}/videos/all", vh.GetAllVideos)
-		r.Post("/api/v1/musician/{slug}/videos", vh.PostVideos)
-		r.Patch("/api/v1/musician/{slug}/videos/{id}", vh.PatchVideos)
+		r.Post("/api/v1/musician/{slug}/videos", vh.PostVideo)
+		r.Patch("/api/v1/musician/{slug}/videos/{id}", vh.PatchVideo)
 		r.Delete("/api/v1/musician/{slug}/videos/{id}", vh.DeleteVideo)
 		r.Get("/api/v1/musician/{slug}/concerts/all", ch.GetAllConcerts)
 		r.Post("/api/v1/musician/{slug}/concerts", ch.PostConcert)
@@ -172,6 +173,7 @@ func main() {
 		r.Patch("/api/v1/user/{id}/password", ah.PatchChangePassword)
 
 		r.Post("/api/v1/notification", nh.PostNotification)
+		r.Patch("/api/v1/notification/{id}", nh.PatchNotification)
 		r.Delete("/api/v1/notification/{id}", nh.DeleteNotification)
 		r.Post("/api/v1/musician/{slug}/balance", mh.PostIncreaseBalance)
 		r.Get("/api/v1/musician/debtors", mh.GetDebtors)

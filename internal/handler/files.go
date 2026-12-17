@@ -74,8 +74,8 @@ func (h *FilesHandler) UploadAudio(res http.ResponseWriter, req *http.Request) {
 		http.Error(res, "invalid filepromo limiting", http.StatusBadRequest)
 		return
 	}
-	//Ограничиваем файл размером 100мб
-	req.Body = http.MaxBytesReader(res, req.Body, 100<<20)
+	//Ограничиваем файл размером 220мб
+	req.Body = http.MaxBytesReader(res, req.Body, 220<<20)
 	if err := req.ParseMultipartForm(32 << 20); err != nil {
 		http.Error(res, "invalid form", http.StatusBadRequest)
 		return

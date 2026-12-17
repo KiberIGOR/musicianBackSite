@@ -102,7 +102,7 @@ func (h *VideosHandler) getVideos(res http.ResponseWriter, req *http.Request, pu
 	respondJSON(res, http.StatusOK, response)
 }
 
-func (h *VideosHandler) PostVideos(res http.ResponseWriter, req *http.Request) {
+func (h *VideosHandler) PostVideo(res http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	defer cancel()
 
@@ -127,7 +127,7 @@ func (h *VideosHandler) PostVideos(res http.ResponseWriter, req *http.Request) {
 	respondJSON(res, http.StatusCreated, response)
 }
 
-func (h *VideosHandler) PatchVideos(res http.ResponseWriter, req *http.Request) {
+func (h *VideosHandler) PatchVideo(res http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	defer cancel()
 

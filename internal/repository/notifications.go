@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 
 	"github.com/KiberIGOR/musicianBackSite/internal/model"
 	"github.com/jackc/pgx/v5"
@@ -67,6 +68,28 @@ func (r *NotificationsRepo) CreateNotification(ctx context.Context, notification
 		return model.NotificationResponse{}, err
 	}
 	return created, nil
+}
+
+func (r *NotificationsRepo) PatchNotification(ctx context.Context, notificationID int, notification model.NotificationRequest) (model.NotificationResponse, error) {
+	updated, err := scanNotification(r.pool.QueryRow(ctx,
+		`UPDATE notifications
+		 SET title = $2,
+		     new_message = $3,
+		     new_date = $4
+		 WHERE id = $1
+		 RETURNING `+notificationColumns,
+		notificationID,
+		notification.Title,
+		notification.NewMessage,
+		notification.NewDate,
+	))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.NotificationResponse{}, ErrNotFound
+		}
+		return model.NotificationResponse{}, err
+	}
+	return updated, nil
 }
 
 func (r *NotificationsRepo) DeleteNotification(ctx context.Context, notificationID int) error {

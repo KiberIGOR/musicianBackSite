@@ -16,6 +16,7 @@ var (
 type NotificationsRepository interface {
 	GetNotifications(ctx context.Context) ([]model.NotificationResponse, error)
 	CreateNotification(ctx context.Context, notification model.NotificationRequest) (model.NotificationResponse, error)
+	PatchNotification(ctx context.Context, notificationID int, notification model.NotificationRequest) (model.NotificationResponse, error)
 	DeleteNotification(ctx context.Context, notificationID int) error
 }
 
@@ -46,6 +47,23 @@ func (n *NotificationsService) CreateNotification(ctx context.Context, notificat
 		return model.NotificationResponse{}, err
 	}
 	return created, nil
+}
+
+func (n *NotificationsService) PatchNotification(ctx context.Context, notificationID int, notification model.NotificationRequest) (model.NotificationResponse, error) {
+	if notificationID <= 0 {
+		return model.NotificationResponse{}, ErrNotificationNotFound
+	}
+	if err := validateNotification(notification); err != nil {
+		return model.NotificationResponse{}, err
+	}
+	updated, err := n.repo.PatchNotification(ctx, notificationID, notification)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return model.NotificationResponse{}, ErrNotificationNotFound
+		}
+		return model.NotificationResponse{}, err
+	}
+	return updated, nil
 }
 
 func (n *NotificationsService) DeleteNotification(ctx context.Context, notificationID int) error {

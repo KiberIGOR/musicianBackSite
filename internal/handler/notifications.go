@@ -18,6 +18,7 @@ type NotificationsService interface {
 	DeleteNotification(ctx context.Context, notificationID int) error
 	GetNotifications(ctx context.Context) ([]model.NotificationResponse, error)
 	CreateNotification(ctx context.Context, notification model.NotificationRequest) (model.NotificationResponse, error)
+	PatchNotification(ctx context.Context, notificationID int, notification model.NotificationRequest) (model.NotificationResponse, error)
 }
 
 type NotificationsHandler struct {
@@ -94,6 +95,43 @@ func (h *NotificationsHandler) PostNotification(res http.ResponseWriter, req *ht
 		Data: notification,
 	}
 	respondJSON(res, http.StatusCreated, response)
+}
+func (h *NotificationsHandler) PatchNotification(res http.ResponseWriter, req *http.Request) {
+	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
+	defer cancel()
+
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		respondBadRequest(res, err)
+		return
+	}
+	var bodyReq model.NotificationRequest
+	if err = json.Unmarshal(body, &bodyReq); err != nil {
+		respondBadRequest(res, err)
+		return
+	}
+	notificationID, err := notificationIDFromRequest(req)
+	if err != nil {
+		respondBadRequest(res, err)
+		return
+	}
+	notification, err := h.notifications.PatchNotification(ctx, notificationID, bodyReq)
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidNotification) {
+			respondBadRequest(res, err)
+			return
+		}
+		if errors.Is(err, service.ErrNotificationNotFound) {
+			http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)
+			return
+		}
+		respondInternalError(res, err)
+		return
+	}
+	response := model.APIResponse[model.NotificationResponse]{
+		Data: notification,
+	}
+	respondJSON(res, http.StatusOK, response)
 }
 
 func notificationIDFromRequest(req *http.Request) (int, error) {
