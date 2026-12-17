@@ -48,17 +48,12 @@ type AudioEvents interface {
 
 // Данный воркер обрабаотывает загруженные музыкальные композиции.
 // Для его работы неоходим установленный ffmpeg
-func RunWorker2(ctx context.Context, filesService FilesService, s3 ObjectStorage, events AudioEvents, ticker *time.Ticker) {
+func RunWorker2(stopCtx, workCtx context.Context, filesService FilesService, s3 ObjectStorage, events AudioEvents, ticker *time.Ticker) {
 	for {
-		select {
-		case <-ctx.Done():
+		if !waitTick(stopCtx, ticker.C) {
 			return
-		case _, ok := <-ticker.C:
-			if !ok {
-				return
-			}
-			process2(ctx, filesService, s3, events)
 		}
+		process2(workCtx, filesService, s3, events)
 	}
 }
 
@@ -226,7 +221,7 @@ func markAudioFailed(ctx context.Context, filesService FilesService, s3 ObjectSt
 		zap.String("error", userMsg),
 		zap.Error(cause),
 	)
-	markCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	markCtx, cancel := finishCtx(ctx)
 	defer cancel()
 	if err := filesService.ChangeAudioFailed(markCtx, audioID, userMsg, lockedAt); err != nil {
 		logger.Log.Error("worker2 failed to mark audio as failed",
@@ -251,7 +246,9 @@ func deleteOriginalAudio(ctx context.Context, filesService FilesService, s3 Obje
 		)
 		return
 	}
-	if err := filesService.ClearOriginalAudio(ctx, audioID, originalKey); err != nil {
+	clearCtx, cancel := finishCtx(ctx)
+	defer cancel()
+	if err := filesService.ClearOriginalAudio(clearCtx, audioID, originalKey); err != nil {
 		logger.Log.Error("failed to clear original audio key",
 			zap.Int("audioID", audioID),
 			zap.String("key", originalKey),
@@ -275,7 +272,7 @@ func audioFailedMessage(err error) string {
 }
 
 func deleteObject(ctx context.Context, s3 ObjectStorage, key string) error {
-	deleteCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	deleteCtx, cancel := finishCtx(ctx)
 	defer cancel()
 	return s3.Delete(deleteCtx, key)
 }

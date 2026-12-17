@@ -181,21 +181,29 @@ func main() {
 	})
 
 	//workers
-	workerCtx, cancelWorkerCtx := context.WithCancel(context.Background())
-	defer cancelWorkerCtx()
+	workerGroup := workers.NewGroup()
+	defer workerGroup.Cancel()
 
-	ticker := workers.NewMonthlyTicker(workerCtx) //1 месяц
-	go workers.RunWorker1(workerCtx, musicianService, ticker)
+	ticker := workers.NewMonthlyTicker(workerGroup.StopContext()) //1 месяц
+	workerGroup.Go(func(stopCtx, workCtx context.Context) {
+		workers.RunWorker1(stopCtx, workCtx, musicianService, ticker)
+	})
 
 	ticker2 := time.NewTicker(5 * time.Second)
 	defer ticker2.Stop()
-	go workers.RunWorker2(workerCtx, filesService, s3storage, audioEvents, ticker2)
+	workerGroup.Go(func(stopCtx, workCtx context.Context) {
+		workers.RunWorker2(stopCtx, workCtx, filesService, s3storage, audioEvents, ticker2)
+	})
 
 	ticker3 := time.NewTicker(time.Hour)
 	defer ticker3.Stop()
-	go workers.RunWorker3(workerCtx, filesService, s3storage, ticker3)
+	workerGroup.Go(func(stopCtx, workCtx context.Context) {
+		workers.RunWorker3(stopCtx, workCtx, filesService, s3storage, ticker3)
+	})
 
-	go workers.RunWorker4(workerCtx, filesService, s3storage)
+	workerGroup.Go(func(stopCtx, workCtx context.Context) {
+		workers.RunWorker4(stopCtx, workCtx, filesService, s3storage)
+	})
 
 	// go func() {
 	// 	log.Println("pprof listening on :6060")
@@ -227,10 +235,11 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cancelWorkerCtx()
 	if err = srv.Shutdown(shutdownCtx); err != nil {
 		logger.Log.Error("server shutdown", zap.Error(err))
 	}
+	// Воркеры дописывают статусы и удаляют файлы. Пул закроется в defer после их выхода.
+	workerGroup.Shutdown(workers.ShutdownGrace)
 }
 
 func newHTTPServer(cfg *config.Config, handler http.Handler) (*http.Server, error) {

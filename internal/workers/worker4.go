@@ -15,24 +15,19 @@ const imageCleanupOffset = 30 * time.Minute
 
 // RunWorker4 раз в час удаляет картинки, которые дольше двух часов остаются в Pending.
 // Первый запуск сдвинут на 30 минут относительно worker3, и обе очистки берут cleanupLock.
-func RunWorker4(ctx context.Context, filesService FilesService, s3 ObjectStorage) {
-	if !wait(ctx, imageCleanupOffset) {
+func RunWorker4(stopCtx, workCtx context.Context, filesService FilesService, s3 ObjectStorage) {
+	if !wait(stopCtx, imageCleanupOffset) {
 		return
 	}
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
 	for {
-		select {
-		case <-ctx.Done():
+		if !waitTick(stopCtx, ticker.C) {
 			return
-		case _, ok := <-ticker.C:
-			if !ok {
-				return
-			}
-			runExclusive(func() {
-				process4(ctx, filesService, s3)
-			})
 		}
+		runExclusive(func() {
+			process4(workCtx, filesService, s3)
+		})
 	}
 }
 
@@ -43,7 +38,7 @@ func wait(ctx context.Context, delay time.Duration) bool {
 	case <-ctx.Done():
 		return false
 	case <-timer.C:
-		return true
+		return ctx.Err() == nil
 	}
 }
 
@@ -71,7 +66,10 @@ func process4(ctx context.Context, filesService FilesService, s3 ObjectStorage) 
 }
 
 func deleteImage(ctx context.Context, filesService FilesService, s3 ObjectStorage, image model.ImageDeleteResponce) {
-	if err := filesService.ChangeImageDelete(ctx, image.ID); err != nil {
+	markCtx, cancelMark := finishCtx(ctx)
+	err := filesService.ChangeImageDelete(markCtx, image.ID)
+	cancelMark()
+	if err != nil {
 		if errors.Is(err, service.ErrImageNotFound) {
 			return
 		}
@@ -91,7 +89,10 @@ func deleteImage(ctx context.Context, filesService FilesService, s3 ObjectStorag
 			zap.String("key", image.S3Key),
 			zap.Error(err),
 		)
-		if restoreErr := filesService.RestoreImagePending(ctx, image.ID); restoreErr != nil {
+		restoreCtx, cancelRestore := finishCtx(ctx)
+		restoreErr := filesService.RestoreImagePending(restoreCtx, image.ID)
+		cancelRestore()
+		if restoreErr != nil {
 			logger.Log.Error("worker4 failed to restore image pending",
 				zap.Int("imageID", image.ID),
 				zap.String("key", image.S3Key),

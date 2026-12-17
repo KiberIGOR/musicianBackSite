@@ -51,17 +51,12 @@ func NewMonthlyTicker(ctx context.Context) <-chan time.Time {
 }
 
 // Данный воркер ежемесячно уменьшает баланс музыканта на сумму monthly_fee
-func RunWorker1(ctx context.Context, musicianService MusicianService, ticker <-chan time.Time) {
+func RunWorker1(stopCtx, workCtx context.Context, musicianService MusicianService, ticker <-chan time.Time) {
 	for {
-		select {
-		case <-ctx.Done():
+		if !waitTick(stopCtx, ticker) {
 			return
-		case _, ok := <-ticker:
-			if !ok {
-				return
-			}
-			process1(ctx, musicianService)
 		}
+		process1(workCtx, musicianService)
 	}
 }
 

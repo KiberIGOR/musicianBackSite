@@ -16,19 +16,14 @@ import (
 var cleanupLock sync.Mutex
 
 // RunWorker3 раз в час удаляет готовые аудио, которые так и не привязали к песне.
-func RunWorker3(ctx context.Context, filesService FilesService, s3 ObjectStorage, ticker *time.Ticker) {
+func RunWorker3(stopCtx, workCtx context.Context, filesService FilesService, s3 ObjectStorage, ticker *time.Ticker) {
 	for {
-		select {
-		case <-ctx.Done():
+		if !waitTick(stopCtx, ticker.C) {
 			return
-		case _, ok := <-ticker.C:
-			if !ok {
-				return
-			}
-			runExclusive(func() {
-				process3(ctx, filesService, s3)
-			})
 		}
+		runExclusive(func() {
+			process3(workCtx, filesService, s3)
+		})
 	}
 }
 
@@ -63,7 +58,10 @@ func process3(ctx context.Context, filesService FilesService, s3 ObjectStorage) 
 }
 
 func deleteAudio(ctx context.Context, filesService FilesService, s3 ObjectStorage, audio model.AudioDeleteResponce) {
-	if err := filesService.ChangeAudioDelete(ctx, audio.ID); err != nil {
+	markCtx, cancelMark := finishCtx(ctx)
+	err := filesService.ChangeAudioDelete(markCtx, audio.ID)
+	cancelMark()
+	if err != nil {
 		if errors.Is(err, service.ErrAudioNotFound) {
 			return
 		}
@@ -84,7 +82,10 @@ func deleteAudio(ctx context.Context, filesService FilesService, s3 ObjectStorag
 			zap.String("key", audio.S3Key),
 			zap.Error(err),
 		)
-		if restoreErr := filesService.RestoreAudioReady(ctx, audio.ID); restoreErr != nil {
+		restoreCtx, cancelRestore := finishCtx(ctx)
+		restoreErr := filesService.RestoreAudioReady(restoreCtx, audio.ID)
+		cancelRestore()
+		if restoreErr != nil {
 			logger.Log.Error("worker3 failed to restore audio ready",
 				zap.Int("audioID", audio.ID),
 				zap.String("key", audio.S3Key),
