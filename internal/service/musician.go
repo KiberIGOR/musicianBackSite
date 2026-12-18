@@ -26,6 +26,8 @@ type MusicianRepository interface {
 	IncreaseBalance(ctx context.Context, musicianID int, add float64) (float64, float64, error)
 	DecreaseBalance(ctx context.Context, musicianID int, reduce float64) (float64, float64, error)
 	GetDebtors(ctx context.Context) ([]model.AdminMusicianResponse, error)
+	ListMonthlyChargePeriods(ctx context.Context) (map[int]map[string]struct{}, error)
+	ApplyMonthlyCharge(ctx context.Context, musicianID int, period string) error
 }
 
 type MusicianService struct {
@@ -183,4 +185,12 @@ func (m *MusicianService) GetDebtors(ctx context.Context) ([]model.AdminMusician
 		return nil, err
 	}
 	return musicians, nil
+}
+
+func (m *MusicianService) ListMonthlyChargePeriods(ctx context.Context) (map[int]map[string]struct{}, error) {
+	return m.repo.ListMonthlyChargePeriods(ctx)
+}
+
+func (m *MusicianService) ApplyMonthlyCharge(ctx context.Context, musicianID int, period string) error {
+	return m.repo.ApplyMonthlyCharge(ctx, musicianID, period)
 }

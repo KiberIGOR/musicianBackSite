@@ -185,9 +185,12 @@ func main() {
 	workerGroup := workers.NewGroup()
 	defer workerGroup.Cancel()
 
-	ticker := workers.NewMonthlyTicker(workerGroup.StopContext()) //1 месяц
+	// Списание месячной платы: сразу при старте и затем каждый час,
+	// чтобы оборванный проход продолжился, не дожидаясь следующего месяца.
+	billingTicker := time.NewTicker(time.Hour)
+	defer billingTicker.Stop()
 	workerGroup.Go(func(stopCtx, workCtx context.Context) {
-		workers.RunWorker1(stopCtx, workCtx, musicianService, ticker)
+		workers.RunWorker1(stopCtx, workCtx, musicianService, billingTicker.C)
 	})
 
 	ticker2 := time.NewTicker(5 * time.Second)
@@ -195,11 +198,9 @@ func main() {
 	workerGroup.Go(func(stopCtx, workCtx context.Context) {
 		workers.RunWorker2(stopCtx, workCtx, filesService, s3storage, audioEvents, ticker2)
 	})
-
-	ticker3 := time.NewTicker(time.Hour)
-	defer ticker3.Stop()
+	
 	workerGroup.Go(func(stopCtx, workCtx context.Context) {
-		workers.RunWorker3(stopCtx, workCtx, filesService, s3storage, ticker3)
+		workers.RunWorker3(stopCtx, workCtx, filesService, s3storage)
 	})
 
 	workerGroup.Go(func(stopCtx, workCtx context.Context) {

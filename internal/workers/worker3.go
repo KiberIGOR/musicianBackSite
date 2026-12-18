@@ -14,9 +14,15 @@ import (
 
 // cleanupLock не даёт worker3 и worker4 удалять объекты одновременно.
 var cleanupLock sync.Mutex
+const audioCleanupOffset = 15 * time.Minute
 
 // RunWorker3 раз в час удаляет готовые аудио, которые так и не привязали к песне.
-func RunWorker3(stopCtx, workCtx context.Context, filesService FilesService, s3 ObjectStorage, ticker *time.Ticker) {
+func RunWorker3(stopCtx, workCtx context.Context, filesService FilesService, s3 ObjectStorage) {
+	if !wait(stopCtx, audioCleanupOffset) {
+		return
+	}
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
 	for {
 		if !waitTick(stopCtx, ticker.C) {
 			return

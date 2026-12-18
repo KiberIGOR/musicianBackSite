@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/KiberIGOR/musicianBackSite/internal/model"
 	"github.com/jackc/pgx/v5"
@@ -516,4 +517,114 @@ func (r *MusicianRepo) changeBalance(ctx context.Context, musicianID int, delta 
 		return 0, 0, err
 	}
 	return balance, monthlyFee, nil
+}
+
+func (r *MusicianRepo) ListMonthlyChargePeriods(ctx context.Context) (map[int]map[string]struct{}, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT musician_id, to_char(period, 'YYYY-MM-DD')
+		 FROM monthly_fee_charges`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	periods := make(map[int]map[string]struct{})
+	for rows.Next() {
+		var musicianID int
+		var period string
+		if err := rows.Scan(&musicianID, &period); err != nil {
+			return nil, err
+		}
+		if periods[musicianID] == nil {
+			periods[musicianID] = make(map[string]struct{})
+		}
+		periods[musicianID][period] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return periods, nil
+}
+
+// ApplyMonthlyCharge закрывает один расчётный период.
+// Повторный вызов для той же пары музыкант-период ничего не меняет.
+// Неактивному музыканту и нулевой плате период закрывается суммой 0, без проводки.
+func (r *MusicianRepo) ApplyMonthlyCharge(ctx context.Context, musicianID int, period string) error {
+	if _, err := time.Parse("2006-01-02", period); err != nil {
+		return err
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
+
+	// Тот же замок, что у changeBalance: номер проводки берётся как MAX(id)+1.
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(1)); err != nil {
+		return err
+	}
+
+	var isActive bool
+	var monthlyFee float64
+	err = tx.QueryRow(ctx,
+		`SELECT is_active, monthly_fee
+		 FROM musicians
+		 WHERE id = $1 AND deleted_at IS NULL
+		 FOR UPDATE`,
+		musicianID,
+	).Scan(&isActive, &monthlyFee)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+
+	amount := 0.0
+	if isActive && monthlyFee > 0 {
+		amount = monthlyFee
+	}
+
+	tag, err := tx.Exec(ctx,
+		`INSERT INTO monthly_fee_charges (musician_id, period, amount)
+		 VALUES ($1, $2::date, $3)
+		 ON CONFLICT (musician_id, period) DO NOTHING`,
+		musicianID, period, amount,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	if amount == 0 {
+		return tx.Commit(ctx)
+	}
+
+	tag, err = tx.Exec(ctx,
+		`UPDATE musicians
+		 SET balance = balance - $2
+		 WHERE id = $1 AND deleted_at IS NULL`,
+		musicianID, amount,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+
+	_, err = tx.Exec(ctx,
+		`INSERT INTO transactions (id, amount, type, musician_id)
+		 VALUES ((SELECT COALESCE(MAX(id), 0) + 1 FROM transactions), $1, $2, $3)`,
+		amount, balanceWithdrawal, musicianID,
+	)
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
