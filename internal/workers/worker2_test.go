@@ -189,6 +189,10 @@ func (filesServiceStub) GetImagesToDelete(context.Context) ([]model.ImageDeleteR
 	panic("unexpected GetImagesToDelete")
 }
 
+func (filesServiceStub) ChangeImageDeleting(context.Context, int) error {
+	panic("unexpected ChangeImageDeleting")
+}
+
 func (filesServiceStub) ChangeImageDelete(context.Context, int) error {
 	panic("unexpected ChangeImageDelete")
 }

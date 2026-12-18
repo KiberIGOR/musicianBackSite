@@ -10,10 +10,11 @@ import (
 )
 
 var (
-	ErrAudioLimit    = errors.New("audio limit reached")
-	ErrAudioLockLost = errors.New("audio lock lost")
-	ErrAudioNotFound = errors.New("audio not found")
-	ErrImageNotFound = errors.New("image not found")
+	ErrAudioLimit       = errors.New("audio limit reached")
+	ErrAudioLockLost    = errors.New("audio lock lost")
+	ErrAudioNotFound    = errors.New("audio not found")
+	ErrImageNotFound    = errors.New("image not found")
+	ErrImageUnavailable = errors.New("image unavailable")
 )
 
 type FilesRepository interface {
@@ -35,6 +36,7 @@ type FilesRepository interface {
 	CreatePendingImage(ctx context.Context, musicianID int, s3Key, imageURL string) (model.UploadImageResponce, error)
 	FindImageByS3Key(ctx context.Context, musicianID int, s3Key string) (model.UploadImageResponce, error)
 	GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteResponce, error)
+	ChangeImageDeleting(ctx context.Context, imageID int) error
 	ChangeImageDelete(ctx context.Context, imageID int) error
 	RestoreImagePending(ctx context.Context, imageID int) error
 }
@@ -223,6 +225,17 @@ func (s *FilesService) FindImageByS3Key(ctx context.Context, musicianID int, s3K
 
 func (s *FilesService) GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteResponce, error) {
 	return s.repo.GetImagesToDelete(ctx)
+}
+
+func (s *FilesService) ChangeImageDeleting(ctx context.Context, imageID int) error {
+	if imageID <= 0 {
+		return errors.New("invalid image id")
+	}
+	err := s.repo.ChangeImageDeleting(ctx, imageID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrImageNotFound
+	}
+	return err
 }
 
 func (s *FilesService) ChangeImageDelete(ctx context.Context, imageID int) error {

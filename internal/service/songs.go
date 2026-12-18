@@ -73,6 +73,8 @@ func (s *SongsService) CreateSong(ctx context.Context, musicianID int, song mode
 			return model.SongResponse{}, ErrAudioNotReady
 		case errors.Is(err, repository.ErrAudioNotFound):
 			return model.SongResponse{}, ErrAudioNotFound
+		case errors.Is(err, repository.ErrImageUnavailable):
+			return model.SongResponse{}, ErrImageUnavailable
 		case errors.Is(err, repository.ErrNotFound):
 			return model.SongResponse{}, ErrMusicianNotFound
 		default:
@@ -98,6 +100,8 @@ func (s *SongsService) PatchSong(ctx context.Context, musicianID int, songID int
 			return model.SongResponse{}, ErrAudioNotReady
 		case errors.Is(err, repository.ErrAudioNotFound):
 			return model.SongResponse{}, ErrAudioNotFound
+		case errors.Is(err, repository.ErrImageUnavailable):
+			return model.SongResponse{}, ErrImageUnavailable
 		case errors.Is(err, repository.ErrNotFound):
 			return model.SongResponse{}, ErrSongNotFound
 		default:

@@ -223,6 +223,8 @@ func writeSongError(res http.ResponseWriter, err error) {
 		respondBadRequest(res, err)
 	case errors.Is(err, service.ErrAudioNotReady):
 		http.Error(res, "audio is not ready", http.StatusConflict)
+	case errors.Is(err, service.ErrImageUnavailable):
+		http.Error(res, "image is not available", http.StatusConflict)
 	case errors.Is(err, service.ErrAudioNotFound),
 		errors.Is(err, service.ErrSongNotFound),
 		errors.Is(err, service.ErrMusicianNotFound):

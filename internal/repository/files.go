@@ -423,8 +423,8 @@ func (r *FilesRepo) GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteR
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, COALESCE(s3_key, '')
 		 FROM image_files
-		 WHERE status = 'Pending'
-		   AND created_at < NOW() - INTERVAL '2 hours'
+		 WHERE (status = 'Pending' AND created_at < NOW() - INTERVAL '2 hours')
+		    OR status = 'Deleting'
 		 ORDER BY created_at, id`,
 	)
 	if err != nil {
@@ -446,11 +446,27 @@ func (r *FilesRepo) GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteR
 	return images, nil
 }
 
+func (r *FilesRepo) ChangeImageDeleting(ctx context.Context, imageID int) error {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE image_files
+		 SET status = 'Deleting'
+		 WHERE id = $1 AND status IN ('Pending', 'Deleting')`,
+		imageID,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *FilesRepo) ChangeImageDelete(ctx context.Context, imageID int) error {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE image_files
 		 SET status = 'Deleted', deleted_at = NOW()
-		 WHERE id = $1 AND status = 'Pending'`,
+		 WHERE id = $1 AND status = 'Deleting'`,
 		imageID,
 	)
 	if err != nil {
@@ -466,7 +482,7 @@ func (r *FilesRepo) RestoreImagePending(ctx context.Context, imageID int) error 
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE image_files
 		 SET status = 'Pending', deleted_at = NULL
-		 WHERE id = $1 AND status = 'Deleted'`,
+		 WHERE id = $1 AND status = 'Deleting'`,
 		imageID,
 	)
 	if err != nil {

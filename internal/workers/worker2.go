@@ -33,6 +33,7 @@ type FilesService interface {
 	GetOriginalsToDelete(ctx context.Context) ([]model.AudioDeleteResponce, error)
 	ClearOriginalAudio(ctx context.Context, audioID int, originalS3Key string) error
 	GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteResponce, error)
+	ChangeImageDeleting(ctx context.Context, imageID int) error
 	ChangeImageDelete(ctx context.Context, imageID int) error
 	RestoreImagePending(ctx context.Context, imageID int) error
 }

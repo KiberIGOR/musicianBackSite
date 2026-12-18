@@ -66,43 +66,56 @@ func process4(ctx context.Context, filesService FilesService, s3 ObjectStorage) 
 }
 
 func deleteImage(ctx context.Context, filesService FilesService, s3 ObjectStorage, image model.ImageDeleteResponce) {
+	// Deleting фиксирует намерение удалить объект. Если процесс оборвётся до S3,
+	// следующий запуск снова выберет запись и доведёт её до Deleted.
+	// Пока статус Deleting или Deleted, обложку на этот файл поставить нельзя.
 	markCtx, cancelMark := finishCtx(ctx)
-	err := filesService.ChangeImageDelete(markCtx, image.ID)
+	err := filesService.ChangeImageDeleting(markCtx, image.ID)
 	cancelMark()
 	if err != nil {
 		if errors.Is(err, service.ErrImageNotFound) {
 			return
 		}
+		logger.Log.Error("worker4 failed to mark image deleting",
+			zap.Int("imageID", image.ID),
+			zap.String("key", image.S3Key),
+			zap.Error(err),
+		)
+		return
+	}
+	if image.S3Key != "" {
+		if err := deleteObject(ctx, s3, image.S3Key); err != nil {
+			logger.Log.Error("worker4 failed to delete s3 object",
+				zap.Int("imageID", image.ID),
+				zap.String("key", image.S3Key),
+				zap.Error(err),
+			)
+			restoreCtx, cancelRestore := finishCtx(ctx)
+			restoreErr := filesService.RestoreImagePending(restoreCtx, image.ID)
+			cancelRestore()
+			if restoreErr != nil {
+				logger.Log.Error("worker4 failed to restore image pending",
+					zap.Int("imageID", image.ID),
+					zap.String("key", image.S3Key),
+					zap.Error(restoreErr),
+				)
+				return
+			}
+			logger.Log.Error("worker4 restored image pending after s3 delete error",
+				zap.Int("imageID", image.ID),
+				zap.String("key", image.S3Key),
+			)
+			return
+		}
+	}
+	deletedCtx, cancelDeleted := finishCtx(ctx)
+	err = filesService.ChangeImageDelete(deletedCtx, image.ID)
+	cancelDeleted()
+	if err != nil && !errors.Is(err, service.ErrImageNotFound) {
 		logger.Log.Error("worker4 failed to mark image deleted",
 			zap.Int("imageID", image.ID),
 			zap.String("key", image.S3Key),
 			zap.Error(err),
-		)
-		return
-	}
-	if image.S3Key == "" {
-		return
-	}
-	if err := deleteObject(ctx, s3, image.S3Key); err != nil {
-		logger.Log.Error("worker4 failed to delete s3 object",
-			zap.Int("imageID", image.ID),
-			zap.String("key", image.S3Key),
-			zap.Error(err),
-		)
-		restoreCtx, cancelRestore := finishCtx(ctx)
-		restoreErr := filesService.RestoreImagePending(restoreCtx, image.ID)
-		cancelRestore()
-		if restoreErr != nil {
-			logger.Log.Error("worker4 failed to restore image pending",
-				zap.Int("imageID", image.ID),
-				zap.String("key", image.S3Key),
-				zap.Error(restoreErr),
-			)
-			return
-		}
-		logger.Log.Error("worker4 restored image pending after s3 delete error",
-			zap.Int("imageID", image.ID),
-			zap.String("key", image.S3Key),
 		)
 	}
 }

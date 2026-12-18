@@ -181,6 +181,8 @@ func writeVideoError(res http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrInvalidVideo):
 		respondBadRequest(res, err)
+	case errors.Is(err, service.ErrImageUnavailable):
+		http.Error(res, "image is not available", http.StatusConflict)
 	case errors.Is(err, service.ErrVideoNotFound), errors.Is(err, service.ErrMusicianNotFound):
 		http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)
 	default:

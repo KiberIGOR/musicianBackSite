@@ -111,6 +111,9 @@ func validateMusician(musician *model.MusicianObject) error {
 func (m *MusicianService) PatchMusician(ctx context.Context, musicianID int, req model.PatchMusicianRequest) (model.PatchMusicianResponse, error) {
 	musician, err := m.repo.PatchMusician(ctx, musicianID, req)
 	if err != nil {
+		if errors.Is(err, repository.ErrImageUnavailable) {
+			return model.PatchMusicianResponse{}, ErrImageUnavailable
+		}
 		if errors.Is(err, repository.ErrNotFound) {
 			return model.PatchMusicianResponse{}, ErrMusicianNotFound
 		}

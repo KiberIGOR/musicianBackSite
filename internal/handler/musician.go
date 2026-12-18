@@ -202,6 +202,10 @@ func (h *MusicianHandler) PatchMusician(res http.ResponseWriter, req *http.Reque
 	}
 	musician, err := h.musician.PatchMusician(ctx, JWTResp.MusicianID, bodyReq)
 	if err != nil {
+		if errors.Is(err, service.ErrImageUnavailable) {
+			http.Error(res, "image is not available", http.StatusConflict)
+			return
+		}
 		if errors.Is(err, service.ErrMusicianNotFound) {
 			http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)
 			return

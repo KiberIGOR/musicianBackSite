@@ -50,6 +50,9 @@ func (v *VideosService) CreateVideo(ctx context.Context, musicianID int, video m
 	}
 	created, err := v.repo.CreateVideo(ctx, musicianID, video)
 	if err != nil {
+		if errors.Is(err, repository.ErrImageUnavailable) {
+			return model.VideoResponse{}, ErrImageUnavailable
+		}
 		if errors.Is(err, repository.ErrNotFound) {
 			return model.VideoResponse{}, ErrMusicianNotFound
 		}
@@ -67,6 +70,9 @@ func (v *VideosService) PatchVideo(ctx context.Context, musicianID int, videoID 
 	}
 	updated, err := v.repo.PatchVideo(ctx, musicianID, videoID, video)
 	if err != nil {
+		if errors.Is(err, repository.ErrImageUnavailable) {
+			return model.VideoResponse{}, ErrImageUnavailable
+		}
 		if errors.Is(err, repository.ErrNotFound) {
 			return model.VideoResponse{}, ErrVideoNotFound
 		}
