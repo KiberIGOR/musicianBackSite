@@ -94,6 +94,26 @@ func (r *FilesRepo) CreatePendingAudio(ctx context.Context, musicianID int, orig
 	return audio, nil
 }
 
+func (r *FilesRepo) FindAudioByOriginalKey(ctx context.Context, musicianID int, originalS3Key string) (model.UploadAudioResponce, error) {
+	var audio model.UploadAudioResponce
+	err := r.pool.QueryRow(ctx,
+		`SELECT id, status
+		 FROM audio_files
+		 WHERE musician_id = $1 AND original_s3_key = $2
+		 ORDER BY id DESC
+		 LIMIT 1`,
+		musicianID,
+		originalS3Key,
+	).Scan(&audio.ID, &audio.Status)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.UploadAudioResponce{}, ErrNotFound
+		}
+		return model.UploadAudioResponce{}, err
+	}
+	return audio, nil
+}
+
 func (r *FilesRepo) GetPendingAudios(ctx context.Context) ([]model.PandingAudioResponce, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, status, locked_at, COALESCE(original_s3_key, ''), song_limiting, COALESCE(musician_id, 0)
@@ -173,6 +193,22 @@ func (r *FilesRepo) ChangeAudioReady(ctx context.Context, audioID int, url strin
 		return nil
 	}
 	return r.audioClaimLost(ctx, audioID)
+}
+
+func (r *FilesRepo) GetAudioFileState(ctx context.Context, audioID int) (status, s3Key string, err error) {
+	err = r.pool.QueryRow(ctx,
+		`SELECT status, COALESCE(s3_key, '')
+		 FROM audio_files
+		 WHERE id = $1`,
+		audioID,
+	).Scan(&status, &s3Key)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "", ErrNotFound
+		}
+		return "", "", err
+	}
+	return status, s3Key, nil
 }
 
 func (r *FilesRepo) ChangeAudioFailed(ctx context.Context, audioID int, audioErr string, lockedAt time.Time) error {
@@ -340,6 +376,26 @@ func (r *FilesRepo) CreatePendingImage(ctx context.Context, musicianID int, s3Ke
 		imageURL,
 	).Scan(&image.URL)
 	if err != nil {
+		return model.UploadImageResponce{}, err
+	}
+	return image, nil
+}
+
+func (r *FilesRepo) FindImageByS3Key(ctx context.Context, musicianID int, s3Key string) (model.UploadImageResponce, error) {
+	var image model.UploadImageResponce
+	err := r.pool.QueryRow(ctx,
+		`SELECT COALESCE(image_url, '')
+		 FROM image_files
+		 WHERE musician_id = $1 AND s3_key = $2
+		 ORDER BY id DESC
+		 LIMIT 1`,
+		musicianID,
+		s3Key,
+	).Scan(&image.URL)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.UploadImageResponce{}, ErrNotFound
+		}
 		return model.UploadImageResponce{}, err
 	}
 	return image, nil

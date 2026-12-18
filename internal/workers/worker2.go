@@ -24,6 +24,7 @@ type FilesService interface {
 	GetPandingAudios(ctx context.Context) ([]model.PandingAudioResponce, error)
 	ChangeAudioProcessing(ctx context.Context, audioId int) (time.Time, error)
 	ChangeAudioReady(ctx context.Context, audioId int, url string, lockedAt time.Time) error
+	GetAudioFileState(ctx context.Context, audioID int) (status, s3Key string, err error)
 	ChangeAudioFailed(ctx context.Context, audioId int, audioErr string, lockedAt time.Time) error
 	ChangeAudioDelete(ctx context.Context, audioId int) error
 	RestoreAudioReady(ctx context.Context, audioId int) error
@@ -192,27 +193,65 @@ func processClaimedAudio(fileCtx, workerCtx context.Context, filesService FilesS
 		fail(err, audioFailedMessage(err))
 		return
 	}
-	if err := filesService.ChangeAudioReady(fileCtx, audio.ID, key, lockedAt); err != nil {
+	err = filesService.ChangeAudioReady(fileCtx, audio.ID, key, lockedAt)
+	if err != nil {
 		logger.Log.Error("worker2 failed to mark audio ready",
 			zap.Int("audioID", audio.ID),
 			zap.String("key", key),
 			zap.Error(err),
 		)
-		if delErr := deleteObject(workerCtx, s3, key); delErr != nil {
-			logger.Log.Error("worker2 failed to delete ready audio",
-				zap.Int("audioID", audio.ID),
-				zap.String("key", key),
-				zap.Error(delErr),
-			)
-		}
-		if errors.Is(err, service.ErrAudioLockLost) {
+		// Ответ с ошибкой не доказывает, что UPDATE откатился: сервер мог
+		// зафиксировать Ready и s3_key, а клиент не получил подтверждение.
+		committed, absent := confirmReadyUpload(workerCtx, filesService, audio.ID, key)
+		if !committed {
+			if !absent {
+				publishAudioEvent(events, audio.ID)
+				return
+			}
+			if delErr := deleteObject(workerCtx, s3, key); delErr != nil {
+				logger.Log.Error("worker2 failed to delete ready audio",
+					zap.Int("audioID", audio.ID),
+					zap.String("key", key),
+					zap.Error(delErr),
+				)
+			}
+			if errors.Is(err, service.ErrAudioLockLost) {
+				return
+			}
+			fail(err, audioFailedMessage(err))
 			return
 		}
-		fail(err, audioFailedMessage(err))
-		return
+		logger.Log.Info("worker2 audio ready committed despite client error",
+			zap.Int("audioID", audio.ID),
+			zap.String("key", key),
+		)
 	}
 	publishAudioEvent(events, audio.ID)
 	deleteOriginalAudio(workerCtx, filesService, s3, audio.ID, audio.OriginalS3Key)
+}
+
+// confirmReadyUpload перечитывает строку после ошибки ChangeAudioReady.
+// absent истинен только когда чтение прошло и загруженный ключ в ней не записан:
+// только тогда объект в S3 можно удалять.
+func confirmReadyUpload(ctx context.Context, filesService FilesService, audioID int, key string) (committed, absent bool) {
+	checkCtx, cancel := finishCtx(ctx)
+	defer cancel()
+	status, storedKey, err := filesService.GetAudioFileState(checkCtx, audioID)
+	if errors.Is(err, service.ErrAudioNotFound) {
+		return false, true
+	}
+	if err != nil {
+		logger.Log.Error("worker2 cannot confirm audio ready was not committed",
+			zap.Int("audioID", audioID),
+			zap.String("key", key),
+			zap.Error(err),
+		)
+		return false, false
+	}
+	if storedKey == key {
+		return status == "Ready", false
+	}
+	return false, true
 }
 
 func ffmpegArgs(inputPath, outputPath, codec string, songLimiting int) ([]string, error) {

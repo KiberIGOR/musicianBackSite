@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/KiberIGOR/musicianBackSite/internal/model"
+	"github.com/KiberIGOR/musicianBackSite/internal/service"
 )
 
 type pendingAudioFake struct {
@@ -152,6 +153,10 @@ func (filesServiceStub) ChangeAudioReady(context.Context, int, string, time.Time
 	panic("unexpected ChangeAudioReady")
 }
 
+func (filesServiceStub) GetAudioFileState(context.Context, int) (string, string, error) {
+	panic("unexpected GetAudioFileState")
+}
+
 func (filesServiceStub) ChangeAudioFailed(context.Context, int, string, time.Time) error {
 	panic("unexpected ChangeAudioFailed")
 }
@@ -186,4 +191,46 @@ func (filesServiceStub) ChangeImageDelete(context.Context, int) error {
 
 func (filesServiceStub) RestoreImagePending(context.Context, int) error {
 	panic("unexpected RestoreImagePending")
+}
+
+type audioStateFake struct {
+	filesServiceStub
+	status string
+	key    string
+	err    error
+}
+
+func (f audioStateFake) GetAudioFileState(context.Context, int) (string, string, error) {
+	return f.status, f.key, f.err
+}
+
+func TestConfirmReadyUpload(t *testing.T) {
+	const key = "audio/ready/1/file.mp3"
+	tests := []struct {
+		name      string
+		status    string
+		storedKey string
+		err       error
+		committed bool
+		absent    bool
+	}{
+		{name: "committed", status: "Ready", storedKey: key, committed: true},
+		{name: "not written", status: "Processing", absent: true},
+		{name: "other key", status: "Ready", storedKey: "audio/ready/1/other.mp3", absent: true},
+		{name: "key kept after ready", status: "Deleted", storedKey: key},
+		{name: "row missing", err: service.ErrAudioNotFound, absent: true},
+		{name: "read failed", err: errors.New("conn reset")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			committed, absent := confirmReadyUpload(context.Background(), audioStateFake{
+				status: tt.status,
+				key:    tt.storedKey,
+				err:    tt.err,
+			}, 1, key)
+			if committed != tt.committed || absent != tt.absent {
+				t.Fatalf("committed=%v absent=%v, want committed=%v absent=%v", committed, absent, tt.committed, tt.absent)
+			}
+		})
+	}
 }

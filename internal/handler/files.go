@@ -15,10 +15,12 @@ import (
 
 	"github.com/KiberIGOR/musicianBackSite/internal/audionotify"
 	"github.com/KiberIGOR/musicianBackSite/internal/auth"
+	"github.com/KiberIGOR/musicianBackSite/internal/logger"
 	"github.com/KiberIGOR/musicianBackSite/internal/model"
 	"github.com/KiberIGOR/musicianBackSite/internal/service"
 	"github.com/KiberIGOR/musicianBackSite/internal/storage"
 	"github.com/go-chi/chi/v5"
+	"go.uber.org/zap"
 )
 
 type ObjectStorage interface {
@@ -30,7 +32,9 @@ type ObjectStorage interface {
 type FilesService interface {
 	CheckMaxAudioLimit(ctx context.Context, musicianID int) error
 	CreatePadingAudio(ctx context.Context, musicianID int, originalS3Key string, filePromoLimitingInt int) (model.UploadAudioResponce, error)
+	FindAudioByOriginalKey(ctx context.Context, musicianID int, originalS3Key string) (model.UploadAudioResponce, error)
 	CreatePendingImage(ctx context.Context, musicianID int, s3Key, imageURL string) (model.UploadImageResponce, error)
+	FindImageByS3Key(ctx context.Context, musicianID int, s3Key string) (model.UploadImageResponce, error)
 	GetAudioStatus(ctx context.Context, musicianID, audioId int) (model.StatusAudioResponce, error)
 }
 
@@ -117,7 +121,24 @@ func (h *FilesHandler) UploadAudio(res http.ResponseWriter, req *http.Request) {
 	}
 	audioRes, err := h.files.CreatePadingAudio(ctx, JWTResp.MusicianID, key, filePromoLimitingInt)
 	if err != nil {
-		if delErr := h.storage.Delete(ctx, key); delErr != nil {
+		// Ошибка клиента не доказывает, что COMMIT не прошёл.
+		saved, found, findErr := readCommittedUpload(ctx, func(ctx context.Context) (model.UploadAudioResponce, error) {
+			return h.files.FindAudioByOriginalKey(ctx, JWTResp.MusicianID, key)
+		}, service.ErrAudioNotFound)
+		if findErr != nil {
+			respondInternalError(res, fmt.Errorf("kept s3 object %s, audio insert unconfirmed: %w", key, errors.Join(err, findErr)))
+			return
+		}
+		if found {
+			logger.Log.Info("upload audio insert committed despite client error",
+				zap.Int("audioID", saved.ID),
+				zap.String("key", key),
+				zap.Error(err),
+			)
+			respondJSON(res, http.StatusAccepted, model.APIResponse[model.UploadAudioResponce]{Data: saved})
+			return
+		}
+		if delErr := h.deleteUncommitted(ctx, key); delErr != nil {
 			respondInternalError(res, errors.Join(err, delErr))
 			return
 		}
@@ -189,7 +210,7 @@ func (h *FilesHandler) AudioStatusSSEEvents(res http.ResponseWriter, req *http.R
 	if err = clearStreamDeadlines(res); err != nil {
 		respondInternalError(res, err)
 		return
-	} 
+	}
 	res.Header().Set("Content-Type", "text/event-stream")
 	res.Header().Set("Cache-Control", "no-cache")
 	res.Header().Set("X-Accel-Buffering", "no")
@@ -340,7 +361,26 @@ func (h *FilesHandler) UploadImage(res http.ResponseWriter, req *http.Request) {
 	imageURL := h.storage.URL(key)
 	imageRes, err := h.files.CreatePendingImage(ctx, JWTResp.MusicianID, key, imageURL)
 	if err != nil {
-		if delErr := h.storage.Delete(ctx, key); delErr != nil {
+		// Ошибка клиента не доказывает, что INSERT не зафиксирован.
+		saved, found, findErr := readCommittedUpload(ctx, func(ctx context.Context) (model.UploadImageResponce, error) {
+			return h.files.FindImageByS3Key(ctx, JWTResp.MusicianID, key)
+		}, service.ErrImageNotFound)
+		if findErr != nil {
+			respondInternalError(res, fmt.Errorf("kept s3 object %s, image insert unconfirmed: %w", key, errors.Join(err, findErr)))
+			return
+		}
+		if found {
+			if saved.URL == "" {
+				saved.URL = imageURL
+			}
+			logger.Log.Info("upload image insert committed despite client error",
+				zap.String("key", key),
+				zap.Error(err),
+			)
+			respondJSON(res, http.StatusCreated, model.APIResponse[model.UploadImageResponce]{Data: saved})
+			return
+		}
+		if delErr := h.deleteUncommitted(ctx, key); delErr != nil {
 			respondInternalError(res, errors.Join(err, delErr))
 			return
 		}
@@ -374,4 +414,30 @@ func detectImage(prefix []byte) (contentType, ext string, ok bool) {
 		}
 	}
 	return "", "", false
+}
+
+// commitCheckTimeout ограничивает повторное чтение и удаление объекта.
+// Они не должны обрываться вместе с исходным запросом: иначе нельзя отличить
+// зафиксированную запись от отката.
+const commitCheckTimeout = 15 * time.Second
+
+func readCommittedUpload[T any](ctx context.Context, lookup func(context.Context) (T, error), notFound error) (value T, found bool, err error) {
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitCheckTimeout)
+	defer cancel()
+	value, err = lookup(checkCtx)
+	if err == nil {
+		return value, true, nil
+	}
+	if errors.Is(err, notFound) {
+		var zero T
+		return zero, false, nil
+	}
+	var zero T
+	return zero, false, err
+}
+
+func (h *FilesHandler) deleteUncommitted(ctx context.Context, key string) error {
+	deleteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitCheckTimeout)
+	defer cancel()
+	return h.storage.Delete(deleteCtx, key)
 }

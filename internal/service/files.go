@@ -19,9 +19,11 @@ var (
 type FilesRepository interface {
 	CountActiveAudio(ctx context.Context, musicianID int) (int, error)
 	CreatePendingAudio(ctx context.Context, musicianID int, originalS3Key string, songLimiting int) (model.UploadAudioResponce, error)
+	FindAudioByOriginalKey(ctx context.Context, musicianID int, originalS3Key string) (model.UploadAudioResponce, error)
 	GetPendingAudios(ctx context.Context) ([]model.PandingAudioResponce, error)
 	ChangeAudioProcessing(ctx context.Context, audioID int) (time.Time, error)
 	ChangeAudioReady(ctx context.Context, audioID int, url string, lockedAt time.Time) error
+	GetAudioFileState(ctx context.Context, audioID int) (status, s3Key string, err error)
 	ChangeAudioFailed(ctx context.Context, audioID int, audioErr string, lockedAt time.Time) error
 	ChangeAudioDelete(ctx context.Context, audioID int) error
 	RestoreAudioReady(ctx context.Context, audioID int) error
@@ -30,6 +32,7 @@ type FilesRepository interface {
 	GetOriginalsToDelete(ctx context.Context) ([]model.AudioDeleteResponce, error)
 	ClearOriginalAudio(ctx context.Context, audioID int, originalS3Key string) error
 	CreatePendingImage(ctx context.Context, musicianID int, s3Key, imageURL string) (model.UploadImageResponce, error)
+	FindImageByS3Key(ctx context.Context, musicianID int, s3Key string) (model.UploadImageResponce, error)
 	GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteResponce, error)
 	ChangeImageDelete(ctx context.Context, imageID int) error
 	RestoreImagePending(ctx context.Context, imageID int) error
@@ -71,6 +74,17 @@ func (s *FilesService) CreatePadingAudio(ctx context.Context, musicianID int, or
 	return audio, err
 }
 
+func (s *FilesService) FindAudioByOriginalKey(ctx context.Context, musicianID int, originalS3Key string) (model.UploadAudioResponce, error) {
+	if musicianID <= 0 || originalS3Key == "" {
+		return model.UploadAudioResponce{}, ErrAudioNotFound
+	}
+	audio, err := s.repo.FindAudioByOriginalKey(ctx, musicianID, originalS3Key)
+	if errors.Is(err, repository.ErrNotFound) {
+		return model.UploadAudioResponce{}, ErrAudioNotFound
+	}
+	return audio, err
+}
+
 func (s *FilesService) GetPandingAudios(ctx context.Context) ([]model.PandingAudioResponce, error) {
 	return s.repo.GetPendingAudios(ctx)
 }
@@ -91,6 +105,17 @@ func (s *FilesService) ChangeAudioReady(ctx context.Context, audioId int, url st
 		return ErrAudioLockLost
 	}
 	return err
+}
+
+func (s *FilesService) GetAudioFileState(ctx context.Context, audioID int) (string, string, error) {
+	if audioID <= 0 {
+		return "", "", ErrAudioNotFound
+	}
+	status, s3Key, err := s.repo.GetAudioFileState(ctx, audioID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", "", ErrAudioNotFound
+	}
+	return status, s3Key, err
 }
 
 func (s *FilesService) GetAudioStatus(ctx context.Context, musicianID, audioID int) (model.StatusAudioResponce, error) {
@@ -171,6 +196,17 @@ func (s *FilesService) CreatePendingImage(ctx context.Context, musicianID int, s
 		return model.UploadImageResponce{}, errors.New("empty image key")
 	}
 	return s.repo.CreatePendingImage(ctx, musicianID, s3Key, imageURL)
+}
+
+func (s *FilesService) FindImageByS3Key(ctx context.Context, musicianID int, s3Key string) (model.UploadImageResponce, error) {
+	if musicianID <= 0 || s3Key == "" {
+		return model.UploadImageResponce{}, ErrImageNotFound
+	}
+	image, err := s.repo.FindImageByS3Key(ctx, musicianID, s3Key)
+	if errors.Is(err, repository.ErrNotFound) {
+		return model.UploadImageResponce{}, ErrImageNotFound
+	}
+	return image, err
 }
 
 func (s *FilesService) GetImagesToDelete(ctx context.Context) ([]model.ImageDeleteResponce, error) {
