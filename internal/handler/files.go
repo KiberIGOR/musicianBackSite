@@ -279,7 +279,7 @@ func writeAudioStatusError(res http.ResponseWriter, err error) {
 }
 
 func audioStatusFinished(status string) bool {
-	return status == "Ready" || status == "Failed" || status == "Deleted"
+	return status == "Ready" || status == "Failed" || status == "Deleting" || status == "Deleted"
 }
 
 func writeAudioStatus(res http.ResponseWriter, flusher http.Flusher, status model.StatusAudioResponce) error {

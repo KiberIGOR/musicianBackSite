@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS audio_files (
     id BIGSERIAL PRIMARY KEY,
-    status VARCHAR(30) NOT NULL, -- Pending / Processing / Ready / Failed / Deleted
+    status VARCHAR(30) NOT NULL, -- Pending / Processing / Ready / Failed / Deleting / Deleted
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		locked_at TIMESTAMPTZ,
 		original_s3_key TEXT,

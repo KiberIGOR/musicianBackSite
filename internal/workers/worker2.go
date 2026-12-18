@@ -26,6 +26,7 @@ type FilesService interface {
 	ChangeAudioReady(ctx context.Context, audioId int, url string, lockedAt time.Time) error
 	GetAudioFileState(ctx context.Context, audioID int) (status, s3Key string, err error)
 	ChangeAudioFailed(ctx context.Context, audioId int, audioErr string, lockedAt time.Time) error
+	ChangeAudioDeleting(ctx context.Context, audioId int) error
 	ChangeAudioDelete(ctx context.Context, audioId int) error
 	RestoreAudioReady(ctx context.Context, audioId int) error
 	GetAudiosToDelete(ctx context.Context) ([]model.AudioDeleteResponce, error)

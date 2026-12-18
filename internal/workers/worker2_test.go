@@ -161,6 +161,10 @@ func (filesServiceStub) ChangeAudioFailed(context.Context, int, string, time.Tim
 	panic("unexpected ChangeAudioFailed")
 }
 
+func (filesServiceStub) ChangeAudioDeleting(context.Context, int) error {
+	panic("unexpected ChangeAudioDeleting")
+}
+
 func (filesServiceStub) ChangeAudioDelete(context.Context, int) error {
 	panic("unexpected ChangeAudioDelete")
 }

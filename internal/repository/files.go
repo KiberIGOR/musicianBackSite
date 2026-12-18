@@ -229,11 +229,27 @@ func (r *FilesRepo) ChangeAudioFailed(ctx context.Context, audioID int, audioErr
 	return r.audioClaimLost(ctx, audioID)
 }
 
+func (r *FilesRepo) ChangeAudioDeleting(ctx context.Context, audioID int) error {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE audio_files
+		 SET status = 'Deleting'
+		 WHERE id = $1 AND song_id IS NULL AND status IN ('Ready', 'Deleting')`,
+		audioID,
+	)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *FilesRepo) ChangeAudioDelete(ctx context.Context, audioID int) error {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE audio_files
 		 SET status = 'Deleted', deleted_at = NOW()
-		 WHERE id = $1 AND song_id IS NULL AND status = 'Ready'`,
+		 WHERE id = $1 AND song_id IS NULL AND status = 'Deleting'`,
 		audioID,
 	)
 	if err != nil {
@@ -249,7 +265,7 @@ func (r *FilesRepo) RestoreAudioReady(ctx context.Context, audioID int) error {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE audio_files
 		 SET status = 'Ready', deleted_at = NULL
-		 WHERE id = $1 AND song_id IS NULL AND status = 'Deleted'`,
+		 WHERE id = $1 AND song_id IS NULL AND status = 'Deleting'`,
 		audioID,
 	)
 	if err != nil {
@@ -284,8 +300,10 @@ func (r *FilesRepo) GetAudiosToDelete(ctx context.Context) ([]model.AudioDeleteR
 		`SELECT id, COALESCE(s3_key, ''), COALESCE(original_s3_key, '')
 		 FROM audio_files
 		 WHERE song_id IS NULL
-		   AND status = 'Ready'
-		   AND locked_at < NOW() - INTERVAL '2 hours'
+		   AND (
+		     (status = 'Ready' AND locked_at < NOW() - INTERVAL '2 hours')
+		     OR status = 'Deleting'
+		   )
 		 ORDER BY locked_at, id`,
 	)
 	if err != nil {
@@ -312,7 +330,7 @@ func (r *FilesRepo) GetOriginalsToDelete(ctx context.Context) ([]model.AudioDele
 		`SELECT id, original_s3_key
 		 FROM audio_files
 		 WHERE original_s3_key IS NOT NULL
-		   AND status IN ('Ready', 'Failed', 'Deleted')
+		   AND status IN ('Ready', 'Failed', 'Deleting', 'Deleted')
 		 ORDER BY id`,
 	)
 	if err != nil {

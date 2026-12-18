@@ -25,6 +25,7 @@ type FilesRepository interface {
 	ChangeAudioReady(ctx context.Context, audioID int, url string, lockedAt time.Time) error
 	GetAudioFileState(ctx context.Context, audioID int) (status, s3Key string, err error)
 	ChangeAudioFailed(ctx context.Context, audioID int, audioErr string, lockedAt time.Time) error
+	ChangeAudioDeleting(ctx context.Context, audioID int) error
 	ChangeAudioDelete(ctx context.Context, audioID int) error
 	RestoreAudioReady(ctx context.Context, audioID int) error
 	GetAudioStatus(ctx context.Context, musicianID, audioID int) (model.StatusAudioResponce, error)
@@ -164,6 +165,17 @@ func (s *FilesService) ChangeAudioFailed(ctx context.Context, audioId int, audio
 		return errors.New("invalid audio id")
 	}
 	return s.repo.ChangeAudioFailed(ctx, audioId, audioErr, lockedAt)
+}
+
+func (s *FilesService) ChangeAudioDeleting(ctx context.Context, audioId int) error {
+	if audioId <= 0 {
+		return errors.New("invalid audio id")
+	}
+	err := s.repo.ChangeAudioDeleting(ctx, audioId)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrAudioNotFound
+	}
+	return err
 }
 
 func (s *FilesService) ChangeAudioDelete(ctx context.Context, audioId int) error {
