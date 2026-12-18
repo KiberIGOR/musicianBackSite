@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS notifications (
+    id SERIAL PRIMARY KEY,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		title TEXT NOT NULL,
+		new_message TEXT NOT NULL,
+		new_date TIMESTAMPTZ NOT NULL
+);
