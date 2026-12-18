@@ -18,7 +18,6 @@ import (
 	"github.com/KiberIGOR/musicianBackSite/internal/model"
 	"github.com/KiberIGOR/musicianBackSite/internal/service"
 	"go.uber.org/zap"
-	"golang.org/x/sync/semaphore"
 )
 
 type FilesService interface {
@@ -57,6 +56,8 @@ func RunWorker2(stopCtx, workCtx context.Context, filesService FilesService, s3 
 	}
 }
 
+const audioProcessWorkers = 2
+
 func process2(ctx context.Context, filesService FilesService, s3 ObjectStorage, events AudioEvents) {
 	listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -65,30 +66,47 @@ func process2(ctx context.Context, filesService FilesService, s3 ObjectStorage, 
 		logger.Log.Error("worker2 failed to take audios", zap.Error(err))
 		return
 	}
-	sem := semaphore.NewWeighted(2)
+
+	jobs := make(chan model.PandingAudioResponce)
 	var wg sync.WaitGroup
-	for _, audio := range audios {
+	for range audioProcessWorkers {
 		wg.Add(1)
-		go func(audioR model.PandingAudioResponce) {
+		go func() {
 			defer wg.Done()
-			if err := sem.Acquire(ctx, 1); err != nil {
-				return // контекст воркера отменён
+			for audio := range jobs {
+				processPendingAudio(ctx, filesService, s3, events, audio)
 			}
-			defer sem.Release(1)
-
-			fileCtx, cancelFile := context.WithTimeout(ctx, 8*time.Minute)
-			defer cancelFile()
-
-			lockedAt, err := filesService.ChangeAudioProcessing(fileCtx, audioR.ID)
-			if err != nil {
-				logger.Log.Error("worker2 failed to claim audio", zap.Int("audioID", audioR.ID), zap.Error(err))
-				return
-			}
-			publishAudioEvent(events, audioR.ID)
-			processClaimedAudio(fileCtx, ctx, filesService, s3, events, audioR, lockedAt)
-		}(audio)
+		}()
 	}
-	wg.Wait()
+	defer func() {
+		close(jobs)
+		wg.Wait()
+	}()
+
+	for _, audio := range audios {
+		select {
+		case <-ctx.Done():
+			return
+		case jobs <- audio:
+		}
+	}
+}
+
+func processPendingAudio(ctx context.Context, filesService FilesService, s3 ObjectStorage, events AudioEvents, audio model.PandingAudioResponce) {
+	if ctx.Err() != nil {
+		return
+	}
+
+	fileCtx, cancelFile := context.WithTimeout(ctx, 8*time.Minute)
+	defer cancelFile()
+
+	lockedAt, err := filesService.ChangeAudioProcessing(fileCtx, audio.ID)
+	if err != nil {
+		logger.Log.Error("worker2 failed to claim audio", zap.Int("audioID", audio.ID), zap.Error(err))
+		return
+	}
+	publishAudioEvent(events, audio.ID)
+	processClaimedAudio(fileCtx, ctx, filesService, s3, events, audio, lockedAt)
 }
 
 func processClaimedAudio(fileCtx, workerCtx context.Context, filesService FilesService, s3 ObjectStorage, events AudioEvents, audio model.PandingAudioResponce, lockedAt time.Time) {
