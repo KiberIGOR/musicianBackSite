@@ -76,22 +76,46 @@ func TestFinishCtxSurvivesParentCancel(t *testing.T) {
 	}
 }
 
-func TestWaitTickRunsUntilStop(t *testing.T) {
-	stopCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ticks := make(chan time.Time, 1)
-	ticks <- time.Now()
-	if !waitTick(stopCtx, ticks) {
-		t.Fatal("expected tick to start work")
+func TestWaitTick(t *testing.T) {
+	tests := []struct {
+		name string
+		stop bool
+		tick bool
+		open bool
+		want bool
+	}{
+		{name: "tick starts work", tick: true, open: true, want: true},
+		{name: "stop wins over a queued tick", stop: true, tick: true, open: true, want: false},
+		{name: "closed ticker does not start work", open: false, want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stopCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if test.stop {
+				cancel()
+			}
+			ticks := make(chan time.Time)
+			if !test.open {
+				close(ticks)
+			} else if test.tick {
+				ticks = make(chan time.Time, 1)
+				ticks <- time.Now()
+			}
+			if got := waitTick(stopCtx, ticks); got != test.want {
+				t.Fatalf("waitTick = %v, want %v", got, test.want)
+			}
+		})
 	}
 }
 
-func TestWaitTickDoesNotStartAfterStop(t *testing.T) {
-	stopCtx, cancel := context.WithCancel(context.Background())
-	cancel()
-	ticks := make(chan time.Time, 1)
-	ticks <- time.Now()
-	if waitTick(stopCtx, ticks) {
-		t.Fatal("tick started work after stop")
+func TestGroupCancelAndStopContext(t *testing.T) {
+	g := NewGroup()
+	if err := g.StopContext().Err(); err != nil {
+		t.Fatalf("stop context is already done: %v", err)
+	}
+	g.Cancel()
+	if err := g.StopContext().Err(); err == nil {
+		t.Fatal("cancel did not stop the group")
 	}
 }

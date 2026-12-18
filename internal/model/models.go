@@ -173,6 +173,18 @@ type SongResponse struct {
 	BandlinkURL string    `json:"bandlink_url"`
 	IsPublished bool      `json:"is_published"`
 }
+
+type SongPublicResponse struct {
+	ID          int       `json:"id"`
+	SongName    string    `json:"song_name"`
+	Feat        string    `json:"feat"`
+	ReleasedAt  time.Time `json:"released_at"`
+	ClipURL     string    `json:"clip_url"`
+	AvatarURL   string    `json:"avatar_url"`
+	SongURL     string    `json:"song_url"`
+	BandlinkURL string    `json:"bandlink_url"`
+	IsPublished bool      `json:"is_published"`
+}
 type SongRequest struct {
 	SongName    string    `json:"song_name"`
 	Feat        string    `json:"feat"`

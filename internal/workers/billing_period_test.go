@@ -5,6 +5,21 @@ import (
 	"time"
 )
 
+func TestDuePeriodsUsesLocalZoneWhenLocationIsNil(t *testing.T) {
+	created := time.Date(2026, 1, 15, 18, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 3, 20, 0, 0, 0, 0, time.UTC)
+	got := duePeriods(created, now, nil)
+	want := duePeriods(created, now, time.Local)
+	if len(got) != len(want) {
+		t.Fatalf("nil location produced %d periods, local zone produced %d", len(got), len(want))
+	}
+	for i := range got {
+		if billingPeriodKey(got[i]) != billingPeriodKey(want[i]) {
+			t.Fatalf("period %d = %s, local = %s", i, billingPeriodKey(got[i]), billingPeriodKey(want[i]))
+		}
+	}
+}
+
 func TestOpenBillingPeriods(t *testing.T) {
 	loc := time.FixedZone("UTC+3", 3*60*60)
 	created := time.Date(2026, 1, 31, 12, 0, 0, 0, loc)
@@ -32,6 +47,17 @@ func TestOpenBillingPeriods(t *testing.T) {
 	catchUp := keys(openBillingPeriods(due, recorded))
 	if len(catchUp) != 2 || catchUp[0] != "2026-03-31" || catchUp[1] != "2026-04-30" {
 		t.Fatalf("catch up = %v, want March and April", catchUp)
+	}
+
+	if openBillingPeriods(nil, nil) != nil {
+		t.Fatal("empty due periods should stay empty")
+	}
+	if len(openBillingPeriods(due, map[string]struct{}{
+		"2026-02-28": {},
+		"2026-03-31": {},
+		"2026-04-30": {},
+	})) != 0 {
+		t.Fatal("fully recorded periods should leave nothing open")
 	}
 }
 

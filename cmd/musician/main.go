@@ -198,7 +198,7 @@ func main() {
 	workerGroup.Go(func(stopCtx, workCtx context.Context) {
 		workers.RunWorker2(stopCtx, workCtx, filesService, s3storage, audioEvents, ticker2)
 	})
-	
+
 	workerGroup.Go(func(stopCtx, workCtx context.Context) {
 		workers.RunWorker3(stopCtx, workCtx, filesService, s3storage)
 	})

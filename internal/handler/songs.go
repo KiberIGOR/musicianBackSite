@@ -17,7 +17,8 @@ import (
 
 type SongsService interface {
 	DeleteSong(ctx context.Context, musicianID int, songID int) error
-	GetSongs(ctx context.Context, musicianID int, publishedOnly bool) ([]model.SongResponse, error)
+	GetSongs(ctx context.Context, musicianID int) ([]model.SongResponse, error)
+	GetPublicSongs(ctx context.Context, musicianID int) ([]model.SongPublicResponse, error)
 	GetSong(ctx context.Context, musicianID, songID int) (model.SongResponse, error)
 	CreateSong(ctx context.Context, musicianID int, song model.SongRequest) (model.SongResponse, error)
 	PatchSong(ctx context.Context, musicianID int, songID int, song model.SongRequest) (model.SongResponse, error)
@@ -64,14 +65,6 @@ func (h *SongsHandler) DeleteSong(res http.ResponseWriter, req *http.Request) {
 }
 
 func (h *SongsHandler) GetSongs(res http.ResponseWriter, req *http.Request) {
-	h.getSongs(res, req, true)
-}
-
-func (h *SongsHandler) GetAllSongs(res http.ResponseWriter, req *http.Request) {
-	h.getSongs(res, req, false)
-}
-
-func (h *SongsHandler) getSongs(res http.ResponseWriter, req *http.Request, publishedOnly bool) {
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	defer cancel()
 
@@ -89,7 +82,7 @@ func (h *SongsHandler) getSongs(res http.ResponseWriter, req *http.Request, publ
 		respondInternalError(res, err)
 		return
 	}
-	songs, err := h.songs.GetSongs(ctx, musicianID, publishedOnly)
+	songs, err := h.songs.GetPublicSongs(ctx, musicianID)
 	if err != nil {
 		if errors.Is(err, service.ErrMusicianNotFound) {
 			http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)
@@ -98,10 +91,41 @@ func (h *SongsHandler) getSongs(res http.ResponseWriter, req *http.Request, publ
 		respondInternalError(res, err)
 		return
 	}
-	response := model.APIResponse[[]model.SongResponse]{
+	respondJSON(res, http.StatusOK, model.APIResponse[[]model.SongPublicResponse]{
 		Data: songs,
+	})
+}
+
+func (h *SongsHandler) GetAllSongs(res http.ResponseWriter, req *http.Request) {
+	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
+	defer cancel()
+
+	slug := chi.URLParam(req, "slug")
+	if slug == "" {
+		respondBadRequest(res, errors.New("empty musician slug"))
+		return
 	}
-	respondJSON(res, http.StatusOK, response)
+	musicianID, err := h.musician.GetMusicianIDBySlug(ctx, slug)
+	if err != nil {
+		if errors.Is(err, service.ErrMusicianNotFound) {
+			http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)
+			return
+		}
+		respondInternalError(res, err)
+		return
+	}
+	songs, err := h.songs.GetSongs(ctx, musicianID)
+	if err != nil {
+		if errors.Is(err, service.ErrMusicianNotFound) {
+			http.Error(res, http.StatusText(http.StatusNotFound), http.StatusNotFound)
+			return
+		}
+		respondInternalError(res, err)
+		return
+	}
+	respondJSON(res, http.StatusOK, model.APIResponse[[]model.SongResponse]{
+		Data: songs,
+	})
 }
 
 func (h *SongsHandler) GetSong(res http.ResponseWriter, req *http.Request) {

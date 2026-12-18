@@ -33,6 +33,9 @@ type UserRepository interface {
 	GetByID(ctx context.Context, userID int) (*model.User, error)
 	//ChangePassword меняет пароль пользователя
 	ChangePassword(ctx context.Context, userID int, passwordHash string) error
+	GetUsers(ctx context.Context) ([]model.UserResponse, error)
+	DeleteUser(ctx context.Context, userID int) error
+	PatchUser(ctx context.Context, userID int, user model.UserResponse) (model.UserResponse, error)
 }
 
 type AuthService struct {

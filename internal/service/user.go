@@ -14,17 +14,11 @@ var (
 	ErrInvalidUser  = errors.New("invalid user")
 )
 
-type UserStore interface {
-	GetUsers(ctx context.Context) ([]model.UserResponse, error)
-	DeleteUser(ctx context.Context, userID int) error
-	PatchUser(ctx context.Context, userID int, user model.UserResponse) (model.UserResponse, error)
-}
-
 type UserService struct {
-	repo UserStore
+	repo UserRepository
 }
 
-func NewUserService(repo UserStore) *UserService {
+func NewUserService(repo UserRepository) *UserService {
 	return &UserService{
 		repo: repo,
 	}

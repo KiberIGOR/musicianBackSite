@@ -15,7 +15,8 @@ var (
 )
 
 type SongsRepository interface {
-	GetSongs(ctx context.Context, musicianID int, publishedOnly bool) ([]model.SongResponse, error)
+	GetSongs(ctx context.Context, musicianID int) ([]model.SongResponse, error)
+	GetPublicSongs(ctx context.Context, musicianID int) ([]model.SongPublicResponse, error)
 	GetSong(ctx context.Context, musicianID, songID int) (model.SongResponse, error)
 	CreateSong(ctx context.Context, musicianID int, song model.SongRequest) (model.SongResponse, error)
 	PatchSong(ctx context.Context, musicianID int, songID int, song model.SongRequest) (model.SongResponse, error)
@@ -32,11 +33,22 @@ func NewSongsService(repo SongsRepository) *SongsService {
 	}
 }
 
-func (s *SongsService) GetSongs(ctx context.Context, musicianID int, publishedOnly bool) ([]model.SongResponse, error) {
+func (s *SongsService) GetSongs(ctx context.Context, musicianID int) ([]model.SongResponse, error) {
 	if musicianID <= 0 {
 		return nil, ErrMusicianNotFound
 	}
-	songs, err := s.repo.GetSongs(ctx, musicianID, publishedOnly)
+	songs, err := s.repo.GetSongs(ctx, musicianID)
+	if err != nil {
+		return nil, err
+	}
+	return songs, nil
+}
+
+func (s *SongsService) GetPublicSongs(ctx context.Context, musicianID int) ([]model.SongPublicResponse, error) {
+	if musicianID <= 0 {
+		return nil, ErrMusicianNotFound
+	}
+	songs, err := s.repo.GetPublicSongs(ctx, musicianID)
 	if err != nil {
 		return nil, err
 	}

@@ -22,7 +22,7 @@ type MusicianService interface {
 // регистрации музыканта. Первый проход начинается сразу, дальше — по тикеру.
 // Проход длиннее monthlyBillingPass прерывается: уже записанные списания
 // сохраняются, остальные закрывает следующий запуск.
-func RunWorker1(stopCtx, workCtx context.Context, musicianService MusicianService, ticker <-chan time.Time) {	
+func RunWorker1(stopCtx, workCtx context.Context, musicianService MusicianService, ticker <-chan time.Time) {
 	for {
 		if stopCtx.Err() != nil {
 			return

@@ -27,6 +27,10 @@ const songColumns = `id, song_name, COALESCE(feat, ''), released_at,
 	COALESCE(clip_url, ''), COALESCE(avatar_url, ''), COALESCE(song_url, ''),
 	COALESCE(song_text, ''), COALESCE(bandlink_url, ''), is_published`
 
+const songPublicColumns = `id, song_name, COALESCE(feat, ''), released_at,
+	COALESCE(clip_url, ''), COALESCE(avatar_url, ''), COALESCE(song_url, ''),
+	COALESCE(bandlink_url, ''), is_published`
+
 func scanSong(row pgx.Row) (model.SongResponse, error) {
 	var song model.SongResponse
 	err := row.Scan(
@@ -44,15 +48,30 @@ func scanSong(row pgx.Row) (model.SongResponse, error) {
 	return song, err
 }
 
-func (r *SongsRepo) GetSongs(ctx context.Context, musicianID int, publishedOnly bool) ([]model.SongResponse, error) {
-	query := `SELECT ` + songColumns + `
+func scanPublicSong(row pgx.Row) (model.SongPublicResponse, error) {
+	var song model.SongPublicResponse
+	err := row.Scan(
+		&song.ID,
+		&song.SongName,
+		&song.Feat,
+		&song.ReleasedAt,
+		&song.ClipURL,
+		&song.AvatarURL,
+		&song.SongURL,
+		&song.BandlinkURL,
+		&song.IsPublished,
+	)
+	return song, err
+}
+
+func (r *SongsRepo) GetSongs(ctx context.Context, musicianID int) ([]model.SongResponse, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT `+songColumns+`
 		 FROM songs
-		 WHERE musician_id = $1`
-	if publishedOnly {
-		query += ` AND is_published IS TRUE`
-	}
-	query += ` ORDER BY released_at DESC, id DESC`
-	rows, err := r.pool.Query(ctx, query, musicianID)
+		 WHERE musician_id = $1
+		 ORDER BY released_at DESC, id DESC`,
+		musicianID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +80,33 @@ func (r *SongsRepo) GetSongs(ctx context.Context, musicianID int, publishedOnly 
 	songs := make([]model.SongResponse, 0)
 	for rows.Next() {
 		song, err := scanSong(rows)
+		if err != nil {
+			return nil, err
+		}
+		songs = append(songs, song)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return songs, nil
+}
+
+func (r *SongsRepo) GetPublicSongs(ctx context.Context, musicianID int) ([]model.SongPublicResponse, error) {
+	rows, err := r.pool.Query(ctx,
+		`SELECT `+songPublicColumns+`
+		 FROM songs
+		 WHERE musician_id = $1 AND is_published IS TRUE
+		 ORDER BY released_at DESC, id DESC`,
+		musicianID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	songs := make([]model.SongPublicResponse, 0)
+	for rows.Next() {
+		song, err := scanPublicSong(rows)
 		if err != nil {
 			return nil, err
 		}

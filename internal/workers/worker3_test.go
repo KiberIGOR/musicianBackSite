@@ -3,127 +3,243 @@ package workers
 import (
 	"context"
 	"errors"
-	"io"
-	"reflect"
 	"testing"
+	"time"
 
+	"github.com/KiberIGOR/musicianBackSite/internal/mocks"
 	"github.com/KiberIGOR/musicianBackSite/internal/model"
-	"github.com/KiberIGOR/musicianBackSite/internal/service"
+	"github.com/KiberIGOR/musicianBackSite/internal/repository"
+	"go.uber.org/mock/gomock"
 )
 
-type deleteAudioFake struct {
-	filesServiceStub
-	steps   []string
-	markErr error
+func TestRunWorker3(t *testing.T) {
+	files, storage := newFilesDeps(t, nil)
+	stop, cancel := context.WithCancel(context.Background())
+	cancel()
+	RunWorker3(stop, context.Background(), files, storage)
 }
 
-func (f *deleteAudioFake) ChangeAudioDeleting(context.Context, int) error {
-	f.steps = append(f.steps, "deleting")
-	return f.markErr
-}
-
-func (f *deleteAudioFake) ChangeAudioDelete(context.Context, int) error {
-	f.steps = append(f.steps, "deleted")
-	return nil
-}
-
-func (f *deleteAudioFake) RestoreAudioReady(context.Context, int) error {
-	f.steps = append(f.steps, "ready")
-	return nil
-}
-
-func (f *deleteAudioFake) ClearOriginalAudio(context.Context, int, string) error {
-	f.steps = append(f.steps, "clear-original")
-	return nil
-}
-
-type deleteStorageFake struct {
-	steps *[]string
-	err   error
-}
-
-func (s *deleteStorageFake) Upload(context.Context, string, string, io.Reader, int64) error {
-	return nil
-}
-
-func (s *deleteStorageFake) Get(context.Context, string) (io.ReadCloser, error) {
-	return nil, errors.New("unexpected get")
-}
-
-func (s *deleteStorageFake) Delete(_ context.Context, key string) error {
-	*s.steps = append(*s.steps, "s3:"+key)
-	if s.err != nil && key == "audio/ready.mp3" {
-		return s.err
-	}
-	return nil
-}
-
-func TestDeleteAudioMarksDeletedOnlyAfterS3(t *testing.T) {
-	files := &deleteAudioFake{}
-	storage := &deleteStorageFake{steps: &files.steps}
-	deleteAudio(context.Background(), files, storage, model.AudioDeleteResponce{
-		ID:            7,
-		S3Key:         "audio/ready.mp3",
-		OriginalS3Key: "audio/original.wav",
-	})
-
-	want := []string{
-		"deleting",
-		"s3:audio/original.wav",
-		"clear-original",
-		"s3:audio/ready.mp3",
-		"deleted",
-	}
-	if !reflect.DeepEqual(files.steps, want) {
-		t.Fatalf("steps = %v, want %v", files.steps, want)
+func TestRunExclusive(t *testing.T) {
+	called := false
+	runExclusive(func() { called = true })
+	if !called {
+		t.Fatal("exclusive function was not called")
 	}
 }
 
-func TestDeleteAudioRestoresReadyWhenS3Fails(t *testing.T) {
-	files := &deleteAudioFake{}
-	storage := &deleteStorageFake{steps: &files.steps, err: errors.New("s3 down")}
-	deleteAudio(context.Background(), files, storage, model.AudioDeleteResponce{
-		ID:    7,
-		S3Key: "audio/ready.mp3",
-	})
+func TestProcess3(t *testing.T) {
+	audio := model.AudioDeleteResponce{ID: 7, S3Key: "audio/ready.mp3", OriginalS3Key: "audio/original.wav"}
+	original := model.AudioDeleteResponce{ID: 8, OriginalS3Key: "audio/original-only.wav"}
 
-	want := []string{"deleting", "s3:audio/ready.mp3", "ready"}
-	if !reflect.DeepEqual(files.steps, want) {
-		t.Fatalf("steps = %v, want %v", files.steps, want)
+	tests := []struct {
+		name   string
+		cancel bool
+		setup  func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage)
+	}{
+		{
+			name: "list failed",
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				f.EXPECT().GetAudiosToDelete(gomock.Any()).Return(nil, errors.New("db down"))
+			},
+		},
+		{
+			name:   "stops when the pass context is done",
+			cancel: true,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				f.EXPECT().GetAudiosToDelete(gomock.Any()).Return([]model.AudioDeleteResponce{audio}, nil)
+			},
+		},
+		{
+			name: "originals list failed",
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				gomock.InOrder(
+					f.EXPECT().GetAudiosToDelete(gomock.Any()).Return([]model.AudioDeleteResponce{}, nil),
+					f.EXPECT().GetOriginalsToDelete(gomock.Any()).Return(nil, errors.New("db down")),
+				)
+			},
+		},
+		{
+			name:   "stops before an original",
+			cancel: true,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				gomock.InOrder(
+					f.EXPECT().GetAudiosToDelete(gomock.Any()).Return([]model.AudioDeleteResponce{}, nil),
+					f.EXPECT().GetOriginalsToDelete(gomock.Any()).Return([]model.AudioDeleteResponce{original}, nil),
+				)
+			},
+		},
+		{
+			name: "deletes audios and leftover originals",
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				gomock.InOrder(
+					f.EXPECT().GetAudiosToDelete(gomock.Any()).Return([]model.AudioDeleteResponce{audio}, nil),
+					f.EXPECT().ChangeAudioDeleting(gomock.Any(), 7).Return(nil),
+					s.EXPECT().Delete(gomock.Any(), "audio/original.wav").Return(nil),
+					f.EXPECT().ClearOriginalAudio(gomock.Any(), 7, "audio/original.wav").Return(nil),
+					s.EXPECT().Delete(gomock.Any(), "audio/ready.mp3").Return(nil),
+					f.EXPECT().ChangeAudioDelete(gomock.Any(), 7).Return(nil),
+					f.EXPECT().GetOriginalsToDelete(gomock.Any()).Return([]model.AudioDeleteResponce{original}, nil),
+					s.EXPECT().Delete(gomock.Any(), "audio/original-only.wav").Return(nil),
+					f.EXPECT().ClearOriginalAudio(gomock.Any(), 8, "audio/original-only.wav").Return(nil),
+				)
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			files, storage := newFilesDeps(t, test.setup)
+			ctx := context.Background()
+			if test.cancel {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			process3(ctx, files, storage)
+		})
 	}
 }
 
-func TestDeleteAudioSkipsS3WhenMarkFails(t *testing.T) {
-	files := &deleteAudioFake{markErr: errors.New("db down")}
-	storage := &deleteStorageFake{steps: &files.steps}
-	deleteAudio(context.Background(), files, storage, model.AudioDeleteResponce{
-		ID:    7,
-		S3Key: "audio/ready.mp3",
-	})
-	if !reflect.DeepEqual(files.steps, []string{"deleting"}) {
-		t.Fatalf("steps = %v, want [deleting]", files.steps)
+func TestDeleteAudio(t *testing.T) {
+	withOriginal := model.AudioDeleteResponce{ID: 7, S3Key: "audio/ready.mp3", OriginalS3Key: "audio/original.wav"}
+	readyOnly := model.AudioDeleteResponce{ID: 7, S3Key: "audio/ready.mp3"}
+	empty := model.AudioDeleteResponce{ID: 7}
+
+	tests := []struct {
+		name  string
+		audio model.AudioDeleteResponce
+		setup func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage)
+	}{
+		{
+			name:  "marks deleted only after s3",
+			audio: withOriginal,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				gomock.InOrder(
+					f.EXPECT().ChangeAudioDeleting(gomock.Any(), 7).Return(nil),
+					s.EXPECT().Delete(gomock.Any(), "audio/original.wav").Return(nil),
+					f.EXPECT().ClearOriginalAudio(gomock.Any(), 7, "audio/original.wav").Return(nil),
+					s.EXPECT().Delete(gomock.Any(), "audio/ready.mp3").Return(nil),
+					f.EXPECT().ChangeAudioDelete(gomock.Any(), 7).Return(nil),
+				)
+			},
+		},
+		{
+			name:  "restores ready when s3 fails",
+			audio: readyOnly,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				gomock.InOrder(
+					f.EXPECT().ChangeAudioDeleting(gomock.Any(), 7).Return(nil),
+					s.EXPECT().Delete(gomock.Any(), "audio/ready.mp3").Return(errors.New("s3 down")),
+					f.EXPECT().RestoreAudioReady(gomock.Any(), 7).Return(nil),
+				)
+			},
+		},
+		{
+			name:  "restore failure stays deleting",
+			audio: readyOnly,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				gomock.InOrder(
+					f.EXPECT().ChangeAudioDeleting(gomock.Any(), 7).Return(nil),
+					s.EXPECT().Delete(gomock.Any(), "audio/ready.mp3").Return(errors.New("s3 down")),
+					f.EXPECT().RestoreAudioReady(gomock.Any(), 7).Return(errors.New("db down")),
+				)
+			},
+		},
+		{
+			name:  "original delete does not stop the ready object",
+			audio: withOriginal,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				gomock.InOrder(
+					f.EXPECT().ChangeAudioDeleting(gomock.Any(), 7).Return(nil),
+					s.EXPECT().Delete(gomock.Any(), "audio/original.wav").Return(errors.New("s3 down")),
+					s.EXPECT().Delete(gomock.Any(), "audio/ready.mp3").Return(nil),
+					f.EXPECT().ChangeAudioDelete(gomock.Any(), 7).Return(nil),
+				)
+			},
+		},
+		{
+			name:  "skips s3 when mark fails",
+			audio: readyOnly,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				f.EXPECT().ChangeAudioDeleting(gomock.Any(), 7).Return(errors.New("db down"))
+			},
+		},
+		{
+			name:  "ignores a missing row",
+			audio: readyOnly,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				f.EXPECT().ChangeAudioDeleting(gomock.Any(), 7).Return(repository.ErrNotFound)
+			},
+		},
+		{
+			name:  "confirms an empty key",
+			audio: empty,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				gomock.InOrder(
+					f.EXPECT().ChangeAudioDeleting(gomock.Any(), 7).Return(nil),
+					f.EXPECT().ChangeAudioDelete(gomock.Any(), 7).Return(nil),
+				)
+			},
+		},
+		{
+			name:  "missing row on the final mark is ignored",
+			audio: empty,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				gomock.InOrder(
+					f.EXPECT().ChangeAudioDeleting(gomock.Any(), 7).Return(nil),
+					f.EXPECT().ChangeAudioDelete(gomock.Any(), 7).Return(repository.ErrNotFound),
+				)
+			},
+		},
+		{
+			name:  "final mark failure is logged",
+			audio: empty,
+			setup: func(f *mocks.MockFilesRepository, s *mocks.MockObjectStorage) {
+				gomock.InOrder(
+					f.EXPECT().ChangeAudioDeleting(gomock.Any(), 7).Return(nil),
+					f.EXPECT().ChangeAudioDelete(gomock.Any(), 7).Return(errors.New("db down")),
+				)
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			files, storage := newFilesDeps(t, test.setup)
+			deleteAudio(context.Background(), files, storage, test.audio)
+		})
 	}
 }
 
-func TestDeleteAudioIgnoresMissingRow(t *testing.T) {
-	files := &deleteAudioFake{markErr: service.ErrAudioNotFound}
-	storage := &deleteStorageFake{steps: &files.steps}
-	deleteAudio(context.Background(), files, storage, model.AudioDeleteResponce{
-		ID:    7,
-		S3Key: "audio/ready.mp3",
-	})
-	if !reflect.DeepEqual(files.steps, []string{"deleting"}) {
-		t.Fatalf("steps = %v, want [deleting]", files.steps)
+func TestWait(t *testing.T) {
+	tests := []struct {
+		name  string
+		ctx   func() (context.Context, context.CancelFunc)
+		delay time.Duration
+		want  bool
+	}{
+		{
+			name:  "timer fires",
+			ctx:   func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) },
+			delay: time.Millisecond,
+			want:  true,
+		},
+		{
+			name: "stop wins",
+			ctx: func() (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				return ctx, cancel
+			},
+			delay: time.Hour,
+			want:  false,
+		},
 	}
-}
-
-func TestDeleteAudioConfirmsEmptyKey(t *testing.T) {
-	files := &deleteAudioFake{}
-	storage := &deleteStorageFake{steps: &files.steps}
-	deleteAudio(context.Background(), files, storage, model.AudioDeleteResponce{ID: 7})
-
-	want := []string{"deleting", "deleted"}
-	if !reflect.DeepEqual(files.steps, want) {
-		t.Fatalf("steps = %v, want %v", files.steps, want)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := test.ctx()
+			defer cancel()
+			if got := wait(ctx, test.delay); got != test.want {
+				t.Fatalf("wait = %v, want %v", got, test.want)
+			}
+		})
 	}
 }
